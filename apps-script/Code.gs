@@ -16,20 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌)
-var VERSION = 16;
-
-// 진도표 '교재' 칸 색 (교재 약칭 기준, 띄어쓰기 무시). 여기 없는 교재는 원래 칠해 둔 색을 유지합니다.
-var BOOK_COLORS = {
-  '수능2000': '#f4b183',   // 연주황
-  '어원편고등': '#e46c0a', // 짙은 주황
-  '보카클리어': '#f4a6a6', // 연한 빨강
-  '수능필수': '#c6e0b4',   // 연초록
-  '고등기본': '#9fc5e8',   // 연파랑
-  '중등기본': '#ffe599',   // 연노랑
-  '중등필수': '#d5a6bd',   // 연보라분홍
-  '중등고난도': '#a4c2f4'  // 하늘색
-};
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기)
+var VERSION = 17;
 
 var UNIT_RE = /^\d+\s*[-~]\s*\d+$|^\d+$/;
 
@@ -44,7 +32,6 @@ function doPost(e) {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (req.action === 'set') return set_(req);
     if (req.action === 'record') return record_(req);
-    if (req.action === 'list') return list_();
     if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS, req.action)) {
       checkKey_(req.key);
       useColors_(req);
@@ -232,16 +219,23 @@ function placeIdx_(rows, grade, cls, book) {
   return rows.length;
 }
 
-// 교재 칸 색: 사이트가 보낸 색(books.json의 sheetColor) → 이 파일의 BOOK_COLORS → 없음
+// 교재 칸 색: 사이트가 보낸 색(books.json의 sheetColor). 없으면 칠하지 않음
 var EXTRA_COLORS_ = null;
 function bookColor_(book) {
   var k = String(book || '').replace(/\(.*?\)/g, '').replace(/\s+/g, '');
-  return (EXTRA_COLORS_ && EXTRA_COLORS_[k]) || BOOK_COLORS[k] || null;
+  return (EXTRA_COLORS_ && EXTRA_COLORS_[k]) || null;
 }
 function useColors_(req) {
   EXTRA_COLORS_ = {};
   var m = (req && req.bookColors) || {};
   Object.keys(m).forEach(function (name) { EXTRA_COLORS_[String(name).replace(/\(.*?\)/g, '').replace(/\s+/g, '')] = m[name]; });
+}
+
+// 그 학년에 반이 있는 학생이 있으면 분반을 비울 수 없다 (빈 분반 칸은 읽을 때 위 학생의 반을 이어받으므로)
+function needCls_(rows, grade, cls, self) {
+  if (!cls && rows.some(function (x) { return x !== self && x.grade === grade && x.cls; })) {
+    throw new Error('분반을 적어 주세요 (' + (grade || '이 학년') + '에는 반이 있습니다).');
+  }
 }
 
 function setRow_(T, row, grade, cls, book) {
@@ -433,6 +427,7 @@ var ADMIN_ACTIONS = {
       if (!book) throw new Error('교재가 비어 있습니다.');
       if (L.iGrade < 0 && grade) throw new Error("시트에 '학년' 칸이 없습니다.");
       if (L.iCls < 0 && cls) throw new Error("시트에 '분반' 칸이 없습니다.");
+      if (L.iCls >= 0) needCls_(T.rows, grade, cls, null);
       var v = [];
       for (var c = 0; c < T.W; c++) v.push('');
       v[L.iName] = name;
@@ -454,6 +449,7 @@ var ADMIN_ACTIONS = {
       var g = s.grade != null ? String(s.grade).trim() : row.grade;
       var c = s.cls != null && L.iCls >= 0 ? String(s.cls).trim() : row.cls;
       var b = s.book != null && String(s.book).trim() ? String(s.book).trim() : row.book;
+      if (L.iCls >= 0) needCls_(T.rows, g, c, row);
       if (g !== row.grade || c !== row.cls || b !== row.book) {
         // 다른 학년·분반·교재로: 통과 기록(같은 줄의 Day 칸)을 그대로 가지고 그 묶음으로 옮긴다
         T.rows.splice(i, 1);
@@ -472,10 +468,6 @@ var ADMIN_ACTIONS = {
       writeTable_(sh, T, req.maxDays);
       return { ok: true };
     });
-  },
-  // { maxDays? } — 표 다시 정리 (이름 없는 줄 제거, 병합·회색 칸 다시 맞춤)
-  tidy: function (req) {
-    return withLock_(function () { var sh = sheet_(); writeTable_(sh, table_(sh), req.maxDays); return { ok: true }; });
   }
 };
 
@@ -507,6 +499,15 @@ function logSheet_() {
 //  - 통과: 그 Day 칸들의 재시험 표시('재11/18')를 지우고 오늘 날짜를 이어 적음
 //  - 재시험: 그 Day 칸들에 '재오늘날짜' 표시 (전에 있던 재시험 표시는 바꿈). 통과 날짜로 세지 않음
 //  - 재시험 취소(clear): 재시험 표시만 지움
+// 통과·재시험 뒤 칸 값 (app.js의 cellAfterRecord와 같은 규칙 — 바꾸면 둘 다)
+function cellAfter_(value, pass, clear, date) {
+  var parts = String(value || '').split(/[,\n]/).map(function (s) { return s.trim(); })
+    .filter(function (s) { return s && s.charAt(0) !== '재'; });
+  if (pass) parts.push(date);
+  else if (!clear) parts.push('재' + date);
+  return parts.join(', ');
+}
+
 function record_(req) {
   return withLock_(function () {
     var sh = sheet_(), T = table_(sh), L = T.L;
@@ -518,11 +519,7 @@ function record_(req) {
       var u = L.units.filter(function (x) { return x.label === norm_(label); })[0];
       if (!u) throw new Error('Day 칸을 찾지 못했습니다: ' + label);
       var cell = sh.getRange(row.r, u.col + 1);
-      var parts = String(cell.getDisplayValue() || '').split(/[,\n]/).map(function (s) { return s.trim(); })
-        .filter(function (s) { return s && s.charAt(0) !== '재'; });
-      if (req.pass) parts.push(date);
-      else if (!req.clear) parts.push('재' + date);
-      values[label] = parts.join(', ');
+      values[label] = cellAfter_(cell.getDisplayValue(), req.pass, req.clear, date);
       if (values[label]) cell.setNumberFormat('@').setValue(values[label]); else cell.clearContent();
     });
     if (!req.pass) passColors_(sh, T); // 예전 시트에도 재시험 색이 생기게

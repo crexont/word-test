@@ -899,7 +899,6 @@
       var selWho = oldRows.filter(function (x) { return prog.selected.has(x.r); }).map(function (x) { return whoOf(x, oldRows); });
       prog.data = j;
       prog.sheetRows = JSON.parse(JSON.stringify(j.rows));
-      prog.version = j.version || 1;
       prog.selected = new Set(selWho.map(function (w) { return nthOf(j.rows, w); }).filter(Boolean).map(function (x) { return x.r; }));
       saveQ.forEach(function (job) { job.apply(); }); // 아직 저장 안 된 변경은 화면에 다시 얹는다
       if (!fromQueue) setStatus('연결됨 · ' + j.sheet + ' · 학생 ' + j.rows.length + '명', 'ok');
@@ -1031,8 +1030,7 @@
     groups = groups.map(function (g, i) { return { g: g, i: i }; })
       .sort(function (a, b) { return gidx(a.g.grade) - gidx(b.g.grade) || a.i - b.i; })
       .map(function (x) { return x.g; });
-    var canWrite = prog.version >= 3;
-    var canAdmin = prog.version >= 4 && !!prog.adminKey;
+    var canAdmin = !!prog.adminKey;
     $('stuAdd').hidden = !canAdmin;
     var html = '';
     groups.forEach(function (g, gi) {
@@ -1062,9 +1060,9 @@
           '<td class="c-last" title="' + esc(lastTxt) + '"><span class="lbl">최근</span> ' + esc(lastTxt) + '</td>' +
           '<td class="c-prog"><span class="bar"><i style="width:' + (st.total ? Math.round(st.done / st.total * 100) : 0) + '%"></i></span> ' + st.done + '/' + st.total + '</td>' +
           '<td class="c-act">' +
-            '<button type="button" class="btn small pass" data-pass="' + row.r + '"' + (st.book && st.next && canWrite ? lock : ' disabled') + ' title="' + (st.next ? 'Day ' + esc(st.next.label) + ' 통과로 오늘 날짜 기록' : '') + '">통과 ✓</button>' +
-            (prog.version >= 13 ? '<button type="button" class="btn small retest-btn' + (retestOf(row, st) ? ' on' : '') + '" data-retest="' + row.r + '"' + (st.book && st.next ? lock : ' disabled') + ' title="' + (retestOf(row, st) ? '재시험 표시 지우기' : '다음 범위를 재시험으로 표시 (진도표 칸에 재+날짜)') + '">재시험</button>' : '') +
-            '<button type="button" class="btn small undo" data-undo="' + row.r + '"' + (st.last && canWrite ? lock : ' disabled') + ' title="마지막 통과 기록 지우기">↶</button>' +
+            '<button type="button" class="btn small pass" data-pass="' + row.r + '"' + (st.book && st.next ? lock : ' disabled') + ' title="' + (st.next ? 'Day ' + esc(st.next.label) + ' 통과로 오늘 날짜 기록' : '') + '">통과 ✓</button>' +
+            '<button type="button" class="btn small retest-btn' + (retestOf(row, st) ? ' on' : '') + '" data-retest="' + row.r + '"' + (st.book && st.next ? lock : ' disabled') + ' title="' + (retestOf(row, st) ? '재시험 표시 지우기' : '다음 범위를 재시험으로 표시 (진도표 칸에 재+날짜)') + '">재시험</button>' +
+            '<button type="button" class="btn small undo" data-undo="' + row.r + '"' + (st.last ? lock : ' disabled') + ' title="마지막 통과 기록 지우기">↶</button>' +
             (canAdmin ? '<button type="button" class="btn small edit" data-edit="' + row.r + '"' + lock + ' title="학생 정보 수정·삭제">✎</button>' : '') +
           '</td></tr>';
       });
@@ -1389,6 +1387,10 @@
   function saveStudent() {
     var grade = $('stuGrade').value.trim(), cls = prog.data.hasCls ? $('stuCls').value.trim() : '', book = $('stuBook').value, name = $('stuName').value.trim(), note = $('stuNote').value.trim();
     if (!name) { stuBusy(false, '이름을 적어 주세요.'); return; }
+    // 반이 있는 학년인데 분반이 비면 시트에서 위 학생의 반으로 읽히므로 막는다 (Code.gs needCls_와 같은 규칙)
+    if (prog.data.hasCls && !cls && prog.data.rows.some(function (r) { return r !== editing && r.grade === grade && r.cls; })) {
+      stuBusy(false, '분반을 적어 주세요 (' + (grade || '이 학년') + '에는 반이 있습니다).'); return;
+    }
     $('stuDlg').close();
     if (!editing) {
       queueSave({
