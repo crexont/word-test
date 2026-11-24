@@ -16,8 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반)
-var VERSION = 15;
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌)
+var VERSION = 16;
 
 // 진도표 '교재' 칸 색 (교재 약칭 기준, 띄어쓰기 무시). 여기 없는 교재는 원래 칠해 둔 색을 유지합니다.
 var BOOK_COLORS = {
@@ -480,7 +480,7 @@ var ADMIN_ACTIONS = {
 };
 
 // =====================================================================
-// 시험 기록 ('기록' 탭): 날짜 | 학년(분반 있으면 '중3 A반') | 교재 | 이름 | 범위 | 점수 | 만점 | 결과
+// 시험 기록 ('기록' 탭): 날짜 | 학년(분반 있으면 '중3 A반') | 교재 | 이름 | 범위 | 결과
 //  - 통과면 진도표 Day 칸에 오늘 날짜를 이어 적고, 재시험이면 Day 칸은 그대로
 // =====================================================================
 var LOG_SHEET = '기록';
@@ -490,11 +490,11 @@ function logSheet_() {
   var lg = ss.getSheetByName(LOG_SHEET);
   if (!lg) {
     lg = ss.insertSheet(LOG_SHEET, 1);
-    lg.getRange(1, 1, 1, 8).setValues([['날짜', '학년', '교재', '이름', '범위', '점수', '만점', '결과']])
+    lg.getRange(1, 1, 1, 6).setValues([['날짜', '학년', '교재', '이름', '범위', '결과']])
       .setFontWeight('bold').setBackground('#1f3864').setFontColor('#ffffff').setHorizontalAlignment('center');
     lg.setFrozenRows(1);
-    [110, 50, 100, 80, 90, 50, 50, 60].forEach(function (w, i) { lg.setColumnWidth(i + 1, w); });
-    var res = lg.getRange('H2:H');
+    [110, 70, 100, 80, 90, 60].forEach(function (w, i) { lg.setColumnWidth(i + 1, w); });
+    var res = lg.getRange('F2:F');
     lg.setConditionalFormatRules([
       SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('재시험').setBackground('#f4cccc').setFontColor('#990000').setRanges([res]).build(),
       SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo('통과').setBackground('#d9ead3').setRanges([res]).build()
@@ -528,7 +528,7 @@ function record_(req) {
     if (!req.pass) passColors_(sh, T); // 예전 시트에도 재시험 색이 생기게
     if (!req.clear) {
       logSheet_().appendRow([Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), [row.grade, row.cls].filter(String).join(' '), row.book, row.name,
-        'Day ' + String(req.range || ''), '', '', req.pass ? '통과' : '재시험']);
+        'Day ' + String(req.range || ''), req.pass ? '통과' : '재시험']);
     }
     return { ok: true, date: date, values: values };
   });
