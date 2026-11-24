@@ -2,8 +2,8 @@
  * 영어 단어 시험지 생성기 ↔ 구글 시트 진도표 연결용 Apps Script
  *
  * 시트 형식 (머리글 한 줄 또는 두 줄 모두 가능)
- *   학년 | 교재 | 이름 | 1 | 2 | 3 | ... | 비고      (학년 칸은 없어도 됩니다)
- *   - '학년'·'교재' 칸은 병합해도 됩니다 (위 칸의 값을 이어서 씁니다).
+ *   학년 | 분반 | 교재 | 이름 | 1 | 2 | 3 | ... | 비고      (학년·분반 칸은 없어도 됩니다)
+ *   - '학년'·'분반'·'교재' 칸은 병합해도 됩니다 (위 칸의 값을 이어서 씁니다).
  *   - Day 칸(1, 2, 3 ... 또는 1-2, 3-4 ...)에 통과 날짜를 적습니다. 빈칸 = 아직 통과 전.
  *   - 회독: 같은 칸에 날짜를 쉼표로 이어 적습니다 (예: 11/18, 2/3 → 2회 통과).
  *   - 머리글이 두 줄이면(위: '이름', 아래: '1-2' ...) 자동으로 합쳐 읽습니다.
@@ -16,8 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지)
-var VERSION = 14;
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반)
+var VERSION = 15;
 
 // 진도표 '교재' 칸 색 (교재 약칭 기준, 띄어쓰기 무시). 여기 없는 교재는 원래 칠해 둔 색을 유지합니다.
 var BOOK_COLORS = {
@@ -67,6 +67,13 @@ function sheet_() {
   return sh;
 }
 
+// 분반: 병합 위 칸에서 이어 받되, 학년 칸이 새로 시작하는 줄에서는 그 줄 값으로 (다른 학년의 반을 물려받지 않게)
+function clsAt_(L, row, prev) {
+  if (L.iCls < 0) return '';
+  var v = String(row[L.iCls] || '').trim();
+  return v || (L.iGrade >= 0 && String(row[L.iGrade]).trim() ? '' : prev);
+}
+
 function norm_(v) { return String(v == null ? '' : v).replace(/\s+/g, '').replace(/~/g, '-'); }
 
 // 머리글 해석: { headerRow(0-base), firstDataRow, iBook, iName, iNote, units:[{col,label}] }
@@ -87,6 +94,7 @@ function layout_(values) {
     headerRow: h,
     firstDataRow: h + (twoRows ? 2 : 1),
     iGrade: labels.indexOf('학년'),
+    iCls: labels.indexOf('분반'),
     iBook: labels.indexOf('교재'),
     iName: labels.indexOf('이름'),
     iNote: labels.indexOf('비고'),
@@ -98,18 +106,19 @@ function list_() {
   var sh = sheet_();
   var values = sh.getDataRange().getDisplayValues();
   var L = layout_(values);
-  var rows = [], book = '', grade = '';
+  var rows = [], book = '', grade = '', cls = '';
   for (var r = L.firstDataRow; r < values.length; r++) {
     var row = values[r];
+    cls = clsAt_(L, row, cls);
     if (L.iGrade >= 0 && String(row[L.iGrade]).trim()) grade = String(row[L.iGrade]).trim();
     if (L.iBook >= 0 && String(row[L.iBook]).trim()) book = String(row[L.iBook]).trim();
     var name = String(row[L.iName] || '').trim();
     if (!name) continue;
     var cells = {};
     L.units.forEach(function (u) { cells[u.label] = String(row[u.col] || '').trim(); });
-    rows.push({ r: r + 1, grade: grade, book: book, name: name, note: L.iNote >= 0 ? String(row[L.iNote] || '').trim() : '', cells: cells });
+    rows.push({ r: r + 1, grade: grade, cls: cls, book: book, name: name, note: L.iNote >= 0 ? String(row[L.iNote] || '').trim() : '', cells: cells });
   }
-  return { ok: true, version: VERSION, sheet: sh.getName(), units: L.units.map(function (u) { return u.label; }), rows: rows };
+  return { ok: true, version: VERSION, sheet: sh.getName(), hasCls: L.iCls >= 0, units: L.units.map(function (u) { return u.label; }), rows: rows };
 }
 
 // req: { r: 행 번호(1-base), name: 학생 이름(확인용), unit: '7', clear: true면 마지막 날짜 하나 지우기 }
@@ -181,18 +190,20 @@ function table_(sh) {
   var values = sh.getDataRange().getDisplayValues();
   var L = layout_(values);
   var W = sh.getLastColumn();
-  var rows = [], g = '', b = '';
+  var rows = [], g = '', b = '', c = '';
   for (var i = L.firstDataRow; i < values.length; i++) {
     var v = values[i].slice();
     while (v.length < W) v.push('');
+    c = clsAt_(L, v, c);
     if (L.iGrade >= 0 && String(v[L.iGrade]).trim()) g = String(v[L.iGrade]).trim();
     if (L.iBook >= 0 && String(v[L.iBook]).trim()) b = String(v[L.iBook]).trim();
     var name = String(v[L.iName] || '').trim();
     if (!name) continue;
     if (L.iGrade >= 0) v[L.iGrade] = g;
     if (L.iBook >= 0) v[L.iBook] = b;
+    if (L.iCls >= 0) v[L.iCls] = c;
     v[L.iName] = name;
-    rows.push({ r: i + 1, grade: L.iGrade >= 0 ? g : '', book: b, name: name, v: v });
+    rows.push({ r: i + 1, grade: L.iGrade >= 0 ? g : '', cls: c, book: b, name: name, v: v });
   }
   // last: 마지막 학생 줄(1-base). 이 아래(표 밖 메모 등)는 다시 쓸 때 건드리지 않는다
   var last = rows.length ? rows[rows.length - 1].r : L.firstDataRow;
@@ -206,14 +217,16 @@ function findIdx_(T, req) {
   throw new Error('시트가 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.');
 }
 
-// 새 학생이 들어갈 자리: 같은 학년·교재 묶음 끝 → 같은 학년 끝 → 학년 순서상 자리 → 맨 끝
-function placeIdx_(rows, grade, book) {
-  var i, lastSame = -1, lastGrade = -1;
+// 새 학생이 들어갈 자리: 같은 학년·분반·교재 묶음 끝 → 같은 학년·분반 끝 → 같은 학년 끝 → 학년 순서상 자리 → 맨 끝
+function placeIdx_(rows, grade, cls, book) {
+  var i, lastSame = -1, lastCls = -1, lastGrade = -1;
   for (i = 0; i < rows.length; i++) {
-    if (rows[i].grade === grade && rows[i].book === book) lastSame = i;
+    if (rows[i].grade === grade && rows[i].cls === cls && rows[i].book === book) lastSame = i;
+    if (rows[i].grade === grade && rows[i].cls === cls) lastCls = i;
     if (rows[i].grade === grade) lastGrade = i;
   }
   if (lastSame >= 0) return lastSame + 1;
+  if (lastCls >= 0) return lastCls + 1;
   if (lastGrade >= 0) return lastGrade + 1;
   for (i = 0; i < rows.length; i++) if (gradeIdx_(rows[i].grade) > gradeIdx_(grade)) return i;
   return rows.length;
@@ -231,11 +244,13 @@ function useColors_(req) {
   Object.keys(m).forEach(function (name) { EXTRA_COLORS_[String(name).replace(/\(.*?\)/g, '').replace(/\s+/g, '')] = m[name]; });
 }
 
-function setRow_(T, row, grade, book) {
+function setRow_(T, row, grade, cls, book) {
   var L = T.L;
   row.grade = L.iGrade >= 0 ? grade : '';
+  row.cls = L.iCls >= 0 ? cls : '';
   row.book = book;
   if (L.iGrade >= 0) row.v[L.iGrade] = row.grade;
+  if (L.iCls >= 0) row.v[L.iCls] = row.cls;
   if (L.iBook >= 0) row.v[L.iBook] = book;
 }
 
@@ -248,7 +263,7 @@ function writeTable_(sh, T, maxDays) {
   var area = sh.getRange(T.first, 1, span, W);
 
   // 다시 쓰기 전에 학년·교재 칸 색을 묶음별로 기억 (색이 줄 위치가 아니라 묶음을 따라가도록)
-  var colors = { grade: {}, book: {} };
+  var colors = { grade: {}, cls: {}, book: {} };
   function remember(col, kind, keyOf) {
     if (col < 0) return;
     var top = T.rows.reduce(function (m, x) { return x.r ? Math.max(m, x.r) : m; }, T.first);
@@ -262,7 +277,8 @@ function writeTable_(sh, T, maxDays) {
     });
   }
   remember(L.iGrade, 'grade', function (x) { return x.grade; });
-  remember(L.iBook, 'book', function (x) { return x.grade + '|' + x.book; });
+  remember(L.iCls, 'cls', function (x) { return x.grade + '|' + x.cls; });
+  remember(L.iBook, 'book', function (x) { return x.grade + '|' + x.cls + '|' + x.book; });
 
   area.breakApart();
   area.clearContent();
@@ -295,7 +311,8 @@ function writeTable_(sh, T, maxDays) {
     sh.getRange(T.first, col + 1, n, 1).setBackgrounds(bg).setFontColors(fc).setFontWeight('bold');
   }
   paint(L.iGrade, 'grade', function (k) { return T.rows[k].grade; });
-  paint(L.iBook, 'book', function (k) { return T.rows[k].grade + '|' + T.rows[k].book; });
+  paint(L.iCls, 'cls', function (k) { return T.rows[k].grade + '|' + T.rows[k].cls; });
+  paint(L.iBook, 'book', function (k) { return T.rows[k].grade + '|' + T.rows[k].cls + '|' + T.rows[k].book; });
 
   function mergeRuns(col, keyAt) {
     var s = 0;
@@ -308,7 +325,8 @@ function writeTable_(sh, T, maxDays) {
     sh.getRange(T.first, col + 1, n, 1).setVerticalAlignment('middle').setHorizontalAlignment('center');
   }
   if (L.iGrade >= 0) mergeRuns(L.iGrade, function (k) { return T.rows[k].grade; });
-  if (L.iBook >= 0) mergeRuns(L.iBook, function (k) { return T.rows[k].grade + '|' + T.rows[k].book; });
+  if (L.iCls >= 0) mergeRuns(L.iCls, function (k) { return T.rows[k].grade + '|' + T.rows[k].cls; });
+  if (L.iBook >= 0) mergeRuns(L.iBook, function (k) { return T.rows[k].grade + '|' + T.rows[k].cls + '|' + T.rows[k].book; });
 
   if (maxDays && L.units.length) {
     var key = function (s) { return String(s || '').replace(/\(.*?\)/g, '').replace(/\s+/g, '').toLowerCase(); };
@@ -361,6 +379,7 @@ function styleSheet_(sh, T) {
 
   // 너비
   if (L.iGrade >= 0) sh.setColumnWidth(L.iGrade + 1, 48);
+  if (L.iCls >= 0) sh.setColumnWidth(L.iCls + 1, 48);
   if (L.iBook >= 0) sh.setColumnWidth(L.iBook + 1, 100);
   sh.setColumnWidth(L.iName + 1, 78);
   if (L.units.length) sh.setColumnWidths(L.units[0].col + 1, L.units.length, 40);
@@ -373,7 +392,7 @@ function styleSheet_(sh, T) {
 
   // 교재 묶음이 바뀌는 곳에 진한 가로선
   for (var k = 0; k < n; k++) {
-    var last = k === n - 1 || T.rows[k + 1].grade !== T.rows[k].grade || T.rows[k + 1].book !== T.rows[k].book;
+    var last = k === n - 1 || T.rows[k + 1].grade !== T.rows[k].grade || T.rows[k + 1].cls !== T.rows[k].cls || T.rows[k + 1].book !== T.rows[k].book;
     if (last) sh.getRange(first + k, 1, 1, W).setBorder(null, null, true, null, null, null, '#595959', BS.SOLID_MEDIUM);
   }
   // 이름 열 오른쪽, Day 5·10·15 … 오른쪽에 진한 세로선 (머리글 포함)
@@ -405,26 +424,27 @@ function passColors_(sh, T) {
 }
 
 var ADMIN_ACTIONS = {
-  // { grade, book, name, note }
+  // { grade, cls, book, name, note }
   addStudent: function (req) {
     return withLock_(function () {
       var sh = sheet_(), T = table_(sh), L = T.L;
-      var grade = String(req.grade || '').trim(), book = String(req.book || '').trim(), name = String(req.name || '').trim();
+      var grade = String(req.grade || '').trim(), cls = String(req.cls || '').trim(), book = String(req.book || '').trim(), name = String(req.name || '').trim();
       if (!name) throw new Error('이름이 비어 있습니다.');
       if (!book) throw new Error('교재가 비어 있습니다.');
       if (L.iGrade < 0 && grade) throw new Error("시트에 '학년' 칸이 없습니다.");
+      if (L.iCls < 0 && cls) throw new Error("시트에 '분반' 칸이 없습니다.");
       var v = [];
       for (var c = 0; c < T.W; c++) v.push('');
       v[L.iName] = name;
       if (L.iNote >= 0) v[L.iNote] = String(req.note || '');
       var row = { name: name, v: v };
-      setRow_(T, row, grade, book);
-      T.rows.splice(placeIdx_(T.rows, row.grade, book), 0, row);
+      setRow_(T, row, grade, cls, book);
+      T.rows.splice(placeIdx_(T.rows, row.grade, row.cls, book), 0, row);
       writeTable_(sh, T, req.maxDays);
       return { ok: true };
     });
   },
-  // { r, name(확인용), set: {grade?, book?, name?, note?} }
+  // { r, name(확인용), set: {grade?, cls?, book?, name?, note?} }
   updateStudent: function (req) {
     return withLock_(function () {
       var sh = sheet_(), T = table_(sh), L = T.L;
@@ -432,12 +452,13 @@ var ADMIN_ACTIONS = {
       if (s.name != null && String(s.name).trim()) { row.name = String(s.name).trim(); row.v[L.iName] = row.name; }
       if (s.note != null && L.iNote >= 0) row.v[L.iNote] = String(s.note);
       var g = s.grade != null ? String(s.grade).trim() : row.grade;
+      var c = s.cls != null && L.iCls >= 0 ? String(s.cls).trim() : row.cls;
       var b = s.book != null && String(s.book).trim() ? String(s.book).trim() : row.book;
-      if (g !== row.grade || b !== row.book) {
-        // 다른 학년·교재로: 통과 기록(같은 줄의 Day 칸)을 그대로 가지고 그 묶음으로 옮긴다
+      if (g !== row.grade || c !== row.cls || b !== row.book) {
+        // 다른 학년·분반·교재로: 통과 기록(같은 줄의 Day 칸)을 그대로 가지고 그 묶음으로 옮긴다
         T.rows.splice(i, 1);
-        setRow_(T, row, g, b);
-        T.rows.splice(placeIdx_(T.rows, row.grade, b), 0, row);
+        setRow_(T, row, g, c, b);
+        T.rows.splice(placeIdx_(T.rows, row.grade, row.cls, b), 0, row);
       }
       writeTable_(sh, T, req.maxDays);
       return { ok: true };
@@ -459,7 +480,7 @@ var ADMIN_ACTIONS = {
 };
 
 // =====================================================================
-// 시험 기록 ('기록' 탭): 날짜 | 학년 | 교재 | 이름 | 범위 | 점수 | 만점 | 결과
+// 시험 기록 ('기록' 탭): 날짜 | 학년(분반 있으면 '중3 A반') | 교재 | 이름 | 범위 | 점수 | 만점 | 결과
 //  - 통과면 진도표 Day 칸에 오늘 날짜를 이어 적고, 재시험이면 Day 칸은 그대로
 // =====================================================================
 var LOG_SHEET = '기록';
@@ -506,7 +527,7 @@ function record_(req) {
     });
     if (!req.pass) passColors_(sh, T); // 예전 시트에도 재시험 색이 생기게
     if (!req.clear) {
-      logSheet_().appendRow([Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), row.grade, row.book, row.name,
+      logSheet_().appendRow([Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), [row.grade, row.cls].filter(String).join(' '), row.book, row.name,
         'Day ' + String(req.range || ''), '', '', req.pass ? '통과' : '재시험']);
     }
     return { ok: true, date: date, values: values };

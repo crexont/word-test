@@ -100,6 +100,7 @@
             </div>
           </div>
           <div class="grade-chips chips" id="gradeChips"></div>
+          <div class="grade-chips chips" id="clsChips"></div>
           <div id="progTable"></div>
         </div>
       </div>
@@ -205,6 +206,9 @@
       <label class="field" style="width:90px">학년
         <input type="text" id="stuGrade" list="gradeOptions" placeholder="예: 중3" autocomplete="off">
       </label>
+      <label class="field" style="width:90px" id="stuClsField">분반
+        <input type="text" id="stuCls" list="clsOptions" placeholder="예: A반" autocomplete="off">
+      </label>
       <label class="field grow">교재
         <select id="stuBook"></select>
       </label>
@@ -220,11 +224,12 @@
     </div>
   </form>
 </dialog>
+<datalist id="clsOptions"></datalist>
 <datalist id="gradeOptions">
   <option value="중1"><option value="중2"><option value="중3"><option value="고1"><option value="고2"><option value="고3">
 </datalist>
 
-<script src="app.js?v=20261120e"></script>
+<script src="app.js?v=20261125a"></script>
 <div id="sheetPrint" class="sheet-print"></div>
 </body>
 </html>

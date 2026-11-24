@@ -969,11 +969,30 @@
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
     });
   }
+  // 분반 목록 (학년 하나를 골랐을 때 그 학년 안에서만)
+  function clsList(g) {
+    var set = [];
+    if (!g) return set;
+    prog.data.rows.forEach(function (r) { if (r.grade === g && r.cls && set.indexOf(r.cls) < 0) set.push(r.cls); });
+    return set.sort(function (a, b) { return a.localeCompare(b); });
+  }
+  // 지금 칩으로 고른 학년·분반 (시트에 없는 값이면 '전체')
+  function viewFilter() {
+    var gf = gradeList().indexOf(prog.grade) >= 0 ? prog.grade : '';
+    var cf = clsList(gf).indexOf(prog.cls) >= 0 ? prog.cls : '';
+    return { g: gf, c: cf, has: function (r) { return (!gf || r.grade === gf) && (!cf || r.cls === cf); } };
+  }
   function setGrade(g) {
     prog.grade = g;
     lsSet('wordTest.grade', g);
-    // 다른 학년으로 바꾸면, 보이지 않는 학생의 선택은 풀어서 엉뚱하게 같이 인쇄되지 않게
-    prog.data.rows.forEach(function (r) { if (g && r.grade !== g) prog.selected.delete(r.r); });
+    setCls('');
+  }
+  function setCls(c) {
+    prog.cls = c;
+    lsSet('wordTest.cls', c);
+    // 다른 학년·분반으로 바꾸면, 보이지 않는 학생의 선택은 풀어서 엉뚱하게 같이 인쇄되지 않게
+    var f = viewFilter();
+    prog.data.rows.forEach(function (r) { if (!f.has(r)) prog.selected.delete(r.r); });
     renderProgList(); renderBatchSoon();
   }
 
@@ -983,22 +1002,28 @@
       box.innerHTML = '<p class="muted pad">구글 시트를 연결하면 학생 목록이 나타납니다.</p>';
       $('progCount').textContent = '';
       $('gradeChips').innerHTML = '';
+      $('clsChips').innerHTML = '';
       return;
     }
     // 학년 필터 (시트에 학년 칸이 있을 때만)
     var grades = gradeList();
-    var gf = grades.indexOf(prog.grade) >= 0 ? prog.grade : '';
+    var vf = viewFilter(), gf = vf.g;
     $('gradeChips').innerHTML = grades.length ? ['', ].concat(grades).map(function (g) {
       var n = prog.data.rows.filter(function (r) { return !g || r.grade === g; }).length;
       return '<button type="button" class="chip' + (g === gf ? ' on' : '') + '" data-grade="' + esc(g) + '">' + esc(g || '전체') + ' <small>' + n + '</small></button>';
     }).join('') : '';
-    var visible = prog.data.rows.filter(function (r) { return !gf || r.grade === gf; });
+    var clss = clsList(gf);
+    $('clsChips').innerHTML = clss.length ? [''].concat(clss).map(function (c) {
+      var n = prog.data.rows.filter(function (r) { return r.grade === gf && (!c || r.cls === c); }).length;
+      return '<button type="button" class="chip' + (c === vf.c ? ' on' : '') + '" data-cls="' + esc(c) + '">' + esc(c || gf + ' 전체') + ' <small>' + n + '</small></button>';
+    }).join('') : '';
+    var visible = prog.data.rows.filter(vf.has);
 
-    // 학년·교재별로 묶기 (시트 순서 유지)
+    // 학년·분반·교재별로 묶기 (시트 순서 유지)
     var groups = [], byKey = {};
     visible.forEach(function (row) {
-      var k = (row.grade || '') + '|' + (row.book || '(교재 없음)');
-      if (!byKey[k]) { byKey[k] = { grade: row.grade || '', name: row.book || '(교재 없음)', rows: [] }; groups.push(byKey[k]); }
+      var k = (row.grade || '') + '|' + (row.cls || '') + '|' + (row.book || '(교재 없음)');
+      if (!byKey[k]) { byKey[k] = { grade: row.grade || '', cls: row.cls || '', name: row.book || '(교재 없음)', rows: [] }; groups.push(byKey[k]); }
       byKey[k].rows.push(row);
     });
     // 학년 순서(중3 → 고1 → 고2 …)로, 같은 학년 안에서는 시트 순서대로
@@ -1016,6 +1041,7 @@
       html += '<div class="pgroup">' +
         '<div class="pgroup-head"><label class="check"><input type="checkbox" data-group="' + gi + '"' + (allOn ? ' checked' : '') + '> ' +
         (g.grade ? '<span class="grade-tag">' + esc(g.grade) + '</span>' : '') +
+        (g.cls ? '<span class="grade-tag">' + esc(g.cls) + '</span>' : '') +
         esc(info0.book ? (info0.book.short || info0.book.title) : g.name) + '</label>' +
         (info0.book ? '<span class="tiny">' + esc(info0.book.title) + ' · ' + g.rows.length + '명</span>'
                     : '<span class="warn">교재를 찾지 못했습니다: "' + esc(g.name) + '"</span>') +
@@ -1050,6 +1076,9 @@
     // 이벤트
     qsa('#gradeChips [data-grade]').forEach(function (b) {
       b.addEventListener('click', function () { setGrade(b.getAttribute('data-grade')); });
+    });
+    qsa('#clsChips [data-cls]').forEach(function (b) {
+      b.addEventListener('click', function () { setCls(b.getAttribute('data-cls')); });
     });
     qsa('#progTable input[data-r]').forEach(function (cb) {
       cb.addEventListener('change', function () {
@@ -1125,15 +1154,17 @@
   function printSheet() {
     if (!prog.data || !prog.data.rows.length) { setStatus('인쇄할 학생이 없습니다.', 'err'); return; }
     var grades = gradeList();
-    var gf = grades.indexOf(prog.grade) >= 0 ? prog.grade : '';
+    var vf = viewFilter(), gf = vf.g;
     var gidx = function (g) { var i = grades.indexOf(g); return i < 0 ? 99 : i; };
-    var rows = prog.data.rows.filter(function (r) { return !gf || r.grade === gf; })
+    var gkey = function (r) { return r.grade + '|' + (r.cls || '') + '|' + r.book; };
+    var rows = prog.data.rows.filter(vf.has)
       .map(function (r, i) { return { r: r, i: i }; });
-    // 학년 → 교재(시트에 처음 나온 순서) → 시트 순서
+    var withCls = rows.some(function (x) { return x.r.cls; });
+    // 학년 → 분반·교재(시트에 처음 나온 순서) → 시트 순서
     var firstAt = {};
-    rows.forEach(function (x) { var k = x.r.grade + '|' + x.r.book; if (!(k in firstAt)) firstAt[k] = x.i; });
+    rows.forEach(function (x) { var k = gkey(x.r); if (!(k in firstAt)) firstAt[k] = x.i; });
     rows.sort(function (a, b) {
-      return gidx(a.r.grade) - gidx(b.r.grade) || firstAt[a.r.grade + '|' + a.r.book] - firstAt[b.r.grade + '|' + b.r.book] || a.i - b.i;
+      return gidx(a.r.grade) - gidx(b.r.grade) || firstAt[gkey(a.r)] - firstAt[gkey(b.r)] || a.i - b.i;
     });
     rows = rows.map(function (x) { return x.r; });
     var units = prog.data.units.map(parseUnit).filter(Boolean).sort(function (x, y) { return x.a - y.a; });
@@ -1147,20 +1178,21 @@
     var html = '';
     chunks.forEach(function (ch, ci) {
       html += '<section class="sp-page">' +
-        '<div class="sp-head"><b>VOCA 진도표</b>' + (gf ? ' <span>' + esc(gf) + '</span>' : '') +
+        '<div class="sp-head"><b>VOCA 진도표</b>' + (gf ? ' <span>' + esc(gf + (vf.c ? ' ' + vf.c : '')) + '</span>' : '') +
         ' <span>Day ' + ch[0].a + '–' + ch[ch.length - 1].b + '</span>' +
         '<em>' + esc(today) + ' · 초록 = 통과(날짜) · 진초록 = 2회독 이상 · 빨강 = 재시험</em></div>' +
-        '<table class="sp-table"><colgroup><col class="sp-g"><col class="sp-b"><col class="sp-n">' +
-        ch.map(function () { return '<col>'; }).join('') + '</colgroup><thead><tr><th>학년</th><th>교재</th><th>이름</th>' +
+        '<table class="sp-table"><colgroup><col class="sp-g">' + (withCls ? '<col class="sp-g">' : '') + '<col class="sp-b"><col class="sp-n">' +
+        ch.map(function () { return '<col>'; }).join('') + '</colgroup><thead><tr><th>학년</th>' + (withCls ? '<th>분반</th>' : '') + '<th>교재</th><th>이름</th>' +
         ch.map(function (u) { return '<th' + (u.b % 5 ? '' : ' class="b5"') + '>' + esc(u.label) + '</th>'; }).join('') + '</tr></thead>';
       var k = 0;
       while (k < rows.length) {
         var e = k;
-        while (e + 1 < rows.length && rows[e + 1].grade === rows[k].grade && rows[e + 1].book === rows[k].book) e++;
+        while (e + 1 < rows.length && gkey(rows[e + 1]) === gkey(rows[k])) e++;
         html += '<tbody>';
         for (var j = k; j <= e; j++) {
           var row = rows[j], st = infos[j], max = bookMaxDay(st.book);
           html += '<tr>' + (j === k ? '<td rowspan="' + (e - k + 1) + '" class="sp-gc">' + esc(row.grade || '') + '</td>' +
+            (withCls ? '<td rowspan="' + (e - k + 1) + '" class="sp-gc">' + esc(row.cls || '') + '</td>' : '') +
             '<td rowspan="' + (e - k + 1) + '" class="sp-bc">' + esc(st.book ? (st.book.short || st.book.title) : row.book) + '</td>' : '') +
             '<td class="sp-nc">' + esc(row.name) + '</td>' +
             ch.map(function (u) {
@@ -1327,6 +1359,11 @@
     $('stuDlgTitle').textContent = row ? '학생 정보 수정' : '학생 추가';
     var fg = prog.grade || (prog.data && prog.data.rows.length ? prog.data.rows[prog.data.rows.length - 1].grade : '');
     $('stuGrade').value = row ? row.grade : fg;
+    // 분반: 시트에 '분반' 칸이 있을 때만
+    $('stuClsField').hidden = !prog.data.hasCls;
+    $('clsOptions').innerHTML = prog.data.rows.reduce(function (a, r) { if (r.cls && a.indexOf(r.cls) < 0) a.push(r.cls); return a; }, [])
+      .sort().map(function (c) { return '<option value="' + esc(c) + '">'; }).join('');
+    $('stuCls').value = row ? (row.cls || '') : (fg === prog.grade ? prog.cls || '' : '');
     var b = row ? matchBook(row.book) : null;
     sel.value = b ? (b.short || b.title) : (row ? row.book : sel.value);
     if (row && !b) sel.insertAdjacentHTML('afterbegin', '<option value="' + esc(row.book) + '" selected>' + esc(row.book) + '</option>');
@@ -1350,14 +1387,14 @@
     return api('POST', body);
   }
   function saveStudent() {
-    var grade = $('stuGrade').value.trim(), book = $('stuBook').value, name = $('stuName').value.trim(), note = $('stuNote').value.trim();
+    var grade = $('stuGrade').value.trim(), cls = prog.data.hasCls ? $('stuCls').value.trim() : '', book = $('stuBook').value, name = $('stuName').value.trim(), note = $('stuNote').value.trim();
     if (!name) { stuBusy(false, '이름을 적어 주세요.'); return; }
     $('stuDlg').close();
     if (!editing) {
       queueSave({
         label: name + ' 추가', reload: true,
-        apply: function () { prog.data.rows.push({ r: 0, pending: true, grade: grade, book: book, name: name, note: note, cells: {} }); },
-        run: function () { return adminCall({ action: 'addStudent', grade: grade, book: book, name: name, note: note }); }
+        apply: function () { prog.data.rows.push({ r: 0, pending: true, grade: grade, cls: cls, book: book, name: name, note: note, cells: {} }); },
+        run: function () { return adminCall({ action: 'addStudent', grade: grade, cls: cls, book: book, name: name, note: note }); }
       });
       return;
     }
@@ -1366,11 +1403,11 @@
       label: who.name + ' 수정', reload: true,
       apply: function () {
         var x = findRow(who);
-        if (x) { x.grade = grade; x.book = book; x.name = name; x.note = note; x.pending = true; }
+        if (x) { x.grade = grade; x.cls = cls; x.book = book; x.name = name; x.note = note; x.pending = true; }
       },
       run: function () {
         var s = sheetRow(who);
-        return adminCall({ action: 'updateStudent', r: s.r, name: s.name, set: { grade: grade, book: book, name: name, note: note } });
+        return adminCall({ action: 'updateStudent', r: s.r, name: s.name, set: { grade: grade, cls: cls, book: book, name: name, note: note } });
       }
     });
   }
@@ -1442,6 +1479,7 @@
     });
     prog.url = SCRIPT_URL;
     prog.grade = lsGet('wordTest.grade');
+    prog.cls = lsGet('wordTest.cls');
     prog.adminKey = lsGet('wordTest.adminKey');
     $('adminKey').value = prog.adminKey;
     prog.docUrl = DEFAULT_SHEET_DOC;
