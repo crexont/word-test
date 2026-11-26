@@ -681,7 +681,6 @@
   var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwV7Rh5ZPlqlChsNh7p897UNv7dJRSu0bABc1AfKPd9silYCJDRSo90AtN1RvEGyL_-fA/exec';
   var VIEW_KEY = 'wordTest.view';
   var prog = {
-    url: '',
     data: null,          // { sheet, units:['1-2',...], rows:[{r, book, name, note, cells}] }
     selected: new Set(), // 체크한 학생의 행 번호(r)
     bookCache: {},       // 교재 id → 교재 데이터
@@ -749,7 +748,7 @@
   function passesOf(row, u) {
     return partsOf(row, u).filter(function (s) { return s.charAt(0) !== '재'; });
   }
-  // 시트에 저장하기 전에 화면에 먼저 보일 칸 값 (Code.gs의 record_ / set_ clear와 같은 규칙)
+  // 시트에 저장하기 전에 화면에 먼저 보일 칸 값 (Code.gs의 cellAfter_ / cellAfterUndo_와 같은 규칙)
   function todayMD() { var d = new Date(); return (d.getMonth() + 1) + '/' + d.getDate(); }
   function splitCell(v) { return String(v || '').split(/[,\n]/).map(function (s) { return s.trim(); }).filter(Boolean); }
   function cellAfterRecord(value, pass, clear, date) {
@@ -857,11 +856,10 @@
   }
 
   function api(method, body) {
-    if (!prog.url) return Promise.reject(new Error('구글 시트 주소가 없습니다.'));
     var opt = method === 'POST'
       ? { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }
       : { method: 'GET' };
-    return fetch(prog.url + (method === 'GET' ? (prog.url.indexOf('?') >= 0 ? '&' : '?') + 't=' + Date.now() : ''), opt)
+    return fetch(SCRIPT_URL + (method === 'GET' ? '?t=' + Date.now() : ''), opt)
       .then(function (r) {
         if (!r.ok) throw new Error('시트 응답 오류 (' + r.status + ')');
         return r.json();
@@ -889,7 +887,6 @@
 
   // fromQueue: 저장 줄이 부른 다시 읽기. 그 밖의 다시 읽기는 저장 중이면 미룬다 (옛 값으로 화면을 덮지 않게)
   function loadSheet(fromQueue) {
-    if (!prog.url) { renderProgList(); return Promise.resolve(); }
     if (!fromQueue && saveQ.length) { setStatus('저장 중 ' + saveQ.length + '건 — 끝난 뒤에 다시 불러오세요.'); return Promise.resolve(); }
     if (!fromQueue) setStatus('불러오는 중…');
     $('progRefresh').disabled = true;
@@ -943,7 +940,8 @@
     setStatus('저장 중 ' + saveQ.length + '건… ' + job.label);
     Promise.resolve().then(job.run).then(function () {
       saveQ.shift();
-      return job.reload ? loadSheet(true) : renderProgList();
+      // 저장은 끝났으니, 다시 읽기가 실패해도 저장 실패로 치지 않는다 (다시 누르면 학생이 두 번 들어감)
+      return job.reload ? loadSheet(true).catch(function () { job.label += ' (시트를 다시 읽지 못함 — ↻ 를 눌러 주세요)'; }) : renderProgList();
     }).then(function () { nextSave(job.label); }, function (err) {
       saveQ = []; // 남은 변경은 버리고 시트의 실제 상태로 되돌린다
       loadSheet(true).then(function () { return '화면을 시트 상태로 되돌렸습니다'; }, function () { return '시트를 다시 읽지 못했습니다. ↻ 를 눌러 확인하세요'; })
@@ -1141,9 +1139,7 @@
       },
       run: function () {
         var s = sheetRow(who);
-        return range.units.reduce(function (p, u) {
-          return p.then(function () { return api('POST', { action: 'set', r: s.r, name: s.name, unit: u, clear: true }); });
-        }, Promise.resolve());
+        return api('POST', { action: 'undo', r: s.r, name: s.name, units: range.units });
       }
     });
   }
@@ -1303,39 +1299,21 @@
 
   // ---------- 진도표: 목록 / 시트(구글 시트 화면 그대로) ----------
   var pmode = 'list';
-  // 학원 진도표 시트 (주소 변경에서 다른 시트를 넣으면 그쪽을 씀)
+  // 학원 진도표 시트 (시트 화면·새 창에서 열기)
   var DEFAULT_SHEET_DOC = 'https://docs.google.com/spreadsheets/d/16lVrtnWMEm_ZWxBh4jsvx45KuEK4KlYu9Mim2xLMEPg/edit?usp=sharing';
-  // 구글 시트 주소 → 화면 안에 넣을 편집 주소 (탭 위치 #gid는 유지)
-  function sheetEmbedUrl(u) {
-    var m = /\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/.exec(u || '');
-    if (!m) return '';
-    var gid = /[#&?]gid=(\d+)/.exec(u);
-    return 'https://docs.google.com/spreadsheets/d/' + m[1] + '/edit?usp=sharing' + (gid ? '#gid=' + gid[1] : '');
-  }
   function setPMode(m) {
     var was = pmode;
     pmode = m === 'sheet' ? 'sheet' : 'list';
     lsSet('wordTest.pmode', pmode);
     qsa('input[name="pmode"]').forEach(function (r) { r.checked = r.value === pmode; });
-    var src = sheetEmbedUrl(prog.docUrl);
-    $('sheetOpen').hidden = !src;
-    if (src) $('sheetOpen').href = src;
     $('progGrid').hidden = pmode === 'sheet';
     document.body.classList.toggle('pmode-sheet', pmode === 'sheet'); // 시트 화면에서는 미리보기 숨기고 넓게
     setTimeout(fitPreview, 50);
     $('sheetFrameBox').hidden = pmode !== 'sheet';
     $('pmodeNote').textContent = pmode === 'sheet' ? '시트에서 고친 내용은 "목록"으로 돌아오면 반영됩니다.' : '';
     if (pmode === 'sheet') {
-      if (!src) {
-        $('sheetFrame').hidden = true;
-        $('sheetFrameMsg').textContent = '"주소 변경"을 눌러 구글 시트 주소(https://docs.google.com/spreadsheets/d/…)를 넣어 주세요.';
-        $('sheetFrameMsg').hidden = false;
-      } else {
-        $('sheetFrameMsg').hidden = true;
-        $('sheetFrame').hidden = false;
-        if ($('sheetFrame').getAttribute('src') !== src) $('sheetFrame').setAttribute('src', src);
-      }
-    } else if (was === 'sheet' && prog.url) {
+      if ($('sheetFrame').getAttribute('src') !== DEFAULT_SHEET_DOC) $('sheetFrame').setAttribute('src', DEFAULT_SHEET_DOC);
+    } else if (was === 'sheet') {
       loadSheet(); // 시트에서 고친 내용 반영
     }
   }
@@ -1370,7 +1348,7 @@
     $('stuDelete').hidden = !row;
     $('stuErr').hidden = true;
     $('stuDlg').showModal();
-    $(row ? 'stuName' : 'stuName').focus();
+    $('stuName').focus();
   }
   function stuBusy(on, msg) {
     ['stuSave', 'stuDelete', 'stuCancel'].forEach(function (id) { $(id).disabled = on; });
@@ -1479,12 +1457,11 @@
       lsSet('wordTest.dayDefault', $('progDefault').value);
       renderProgList(); renderBatchSoon();
     });
-    prog.url = SCRIPT_URL;
     prog.grade = lsGet('wordTest.grade');
     prog.cls = lsGet('wordTest.cls');
     prog.adminKey = lsGet('wordTest.adminKey');
     $('adminKey').value = prog.adminKey;
-    prog.docUrl = DEFAULT_SHEET_DOC;
+    $('sheetOpen').href = DEFAULT_SHEET_DOC;
     qsa('input[name="pmode"]').forEach(function (r) { r.addEventListener('change', function () { setPMode(r.value); }); });
     setPMode(lsGet('wordTest.pmode') || 'list');
     $('stuAdd').addEventListener('click', function () { openStudent(null); });
@@ -1586,7 +1563,7 @@
       renderBooks();
       if (/[?&]selftest\b/.test(location.search)) selfTest();
       setView(lsGet(VIEW_KEY) || 'gen');
-      if (prog.url) loadSheet();
+      loadSheet();
       var saved = sv.bookId && state.books.some(function (b) { return b.id === sv.bookId; }) ? sv.bookId : null;
       if (saved) return loadBook(saved, sv.days || []);
     }).catch(function (err) {

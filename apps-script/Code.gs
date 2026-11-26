@@ -16,8 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기)
-var VERSION = 17;
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기, 18: ↶ 를 요청 한 번(undo)으로·학생 추가 때 표 아래 메모 보호)
+var VERSION = 18;
 
 var UNIT_RE = /^\d+\s*[-~]\s*\d+$|^\d+$/;
 
@@ -30,8 +30,7 @@ function doGet(e) {
 function doPost(e) {
   return run_(function () {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    if (req.action === 'set') return set_(req);
-    if (req.action === 'record') return record_(req);
+    if (req.action === 'record' || req.action === 'undo') return record_(req);
     if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS, req.action)) {
       checkKey_(req.key);
       useColors_(req);
@@ -106,39 +105,6 @@ function list_() {
     rows.push({ r: r + 1, grade: grade, cls: cls, book: book, name: name, note: L.iNote >= 0 ? String(row[L.iNote] || '').trim() : '', cells: cells });
   }
   return { ok: true, version: VERSION, sheet: sh.getName(), hasCls: L.iCls >= 0, units: L.units.map(function (u) { return u.label; }), rows: rows };
-}
-
-// req: { r: 행 번호(1-base), name: 학생 이름(확인용), unit: '7', clear: true면 마지막 날짜 하나 지우기 }
-// 통과: 칸에 오늘 날짜를 쉼표로 이어 적는다 (회독 기록 유지)
-function set_(req) {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var sh = sheet_();
-    var values = sh.getDataRange().getDisplayValues();
-    var L = layout_(values);
-    var r = Number(req.r);
-    if (!(r > L.firstDataRow) || r > values.length) throw new Error('행 번호가 올바르지 않습니다.');
-    if (String(values[r - 1][L.iName]).trim() !== String(req.name || '').trim()) {
-      throw new Error('시트가 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.');
-    }
-    var u = L.units.filter(function (x) { return x.label === norm_(req.unit); })[0];
-    if (!u) throw new Error('범위 열을 찾지 못했습니다: ' + req.unit);
-    var cell = sh.getRange(r, u.col + 1);
-    var parts = String(values[r - 1][u.col] || '').split(/[,\n]/).map(function (s) { return s.trim(); }).filter(String);
-    var date = '';
-    if (req.clear) {
-      parts.pop();
-    } else {
-      date = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'M/d');
-      parts.push(date);
-    }
-    var value = parts.join(', ');
-    if (value) cell.setNumberFormat('@').setValue(value); else cell.clearContent();
-    return { ok: true, value: value, date: date };
-  } finally {
-    lock.releaseLock();
-  }
 }
 
 // =====================================================================
@@ -251,10 +217,9 @@ function setRow_(T, row, grade, cls, book) {
 // 표 전체 다시 쓰기 + 병합 + Day 칸 텍스트 형식 + 교재 범위 밖 회색
 function writeTable_(sh, T, maxDays) {
   var L = T.L, n = T.rows.length, W = T.W;
-  var span = Math.max(T.last - T.first + 1, n, 1);
-  if (sh.getMaxRows() < T.first + n - 1) sh.insertRowsAfter(sh.getMaxRows(), T.first + n - 1 - sh.getMaxRows());
-  // 머리글 아래 ~ 마지막 학생 줄을 한 번에 정리 (학년·교재 병합은 이 안에만 있으므로 "일부 병합" 오류가 나지 않음)
-  var area = sh.getRange(T.first, 1, span, W);
+  var old = T.last - T.first + 1, span = Math.max(old, n);
+  // 학생이 늘면 표 바로 아래에 줄을 끼워 넣는다 (표 아래 메모를 덮어쓰지 않고 밀어 내리게)
+  if (n > old) sh.insertRowsAfter(T.last, n - old);
 
   // 다시 쓰기 전에 학년·교재 칸 색을 묶음별로 기억 (색이 줄 위치가 아니라 묶음을 따라가도록)
   var colors = { grade: {}, cls: {}, book: {} };
@@ -274,6 +239,9 @@ function writeTable_(sh, T, maxDays) {
   remember(L.iCls, 'cls', function (x) { return x.grade + '|' + x.cls; });
   remember(L.iBook, 'book', function (x) { return x.grade + '|' + x.cls + '|' + x.book; });
 
+  if (!span) { styleSheet_(sh, T); return; }
+  // 머리글 아래 ~ 마지막 학생 줄을 한 번에 정리 (학년·교재 병합은 이 안에만 있으므로 "일부 병합" 오류가 나지 않음)
+  var area = sh.getRange(T.first, 1, span, W);
   area.breakApart();
   area.clearContent();
   if (L.units.length) {
@@ -495,22 +463,26 @@ function logSheet_() {
   return lg;
 }
 
-// req: { r, name, units: ['7','8'], range: '7-8', pass, clear }
+// req: { action: 'record'|'undo', r, name, units: ['7','8'], range: '7-8', pass, clear }
 //  - 통과: 그 Day 칸들의 재시험 표시('재11/18')를 지우고 오늘 날짜를 이어 적음
 //  - 재시험: 그 Day 칸들에 '재오늘날짜' 표시 (전에 있던 재시험 표시는 바꿈). 통과 날짜로 세지 않음
 //  - 재시험 취소(clear): 재시험 표시만 지움
-// 통과·재시험 뒤 칸 값 (app.js의 cellAfterRecord와 같은 규칙 — 바꾸면 둘 다)
+// 통과·재시험·되돌리기 뒤 칸 값 (app.js의 cellAfterRecord·cellAfterUndo와 같은 규칙 — 바꾸면 둘 다)
+function parts_(value) {
+  return String(value || '').split(/[,\n]/).map(function (s) { return s.trim(); }).filter(String);
+}
 function cellAfter_(value, pass, clear, date) {
-  var parts = String(value || '').split(/[,\n]/).map(function (s) { return s.trim(); })
-    .filter(function (s) { return s && s.charAt(0) !== '재'; });
+  var parts = parts_(value).filter(function (s) { return s.charAt(0) !== '재'; });
   if (pass) parts.push(date);
   else if (!clear) parts.push('재' + date);
   return parts.join(', ');
 }
+function cellAfterUndo_(value) { var parts = parts_(value); parts.pop(); return parts.join(', '); }
 
+// action 'undo'(↶): 그 Day 칸들의 마지막 날짜 하나씩 지움. 기록 탭은 그대로 둔다
 function record_(req) {
   return withLock_(function () {
-    var sh = sheet_(), T = table_(sh), L = T.L;
+    var sh = sheet_(), T = table_(sh), L = T.L, undo = req.action === 'undo';
     var row = T.rows[findIdx_(T, req)];
     var tz = Session.getScriptTimeZone(), now = new Date();
     var date = Utilities.formatDate(now, tz, 'M/d');
@@ -519,9 +491,10 @@ function record_(req) {
       var u = L.units.filter(function (x) { return x.label === norm_(label); })[0];
       if (!u) throw new Error('Day 칸을 찾지 못했습니다: ' + label);
       var cell = sh.getRange(row.r, u.col + 1);
-      values[label] = cellAfter_(cell.getDisplayValue(), req.pass, req.clear, date);
+      values[label] = undo ? cellAfterUndo_(cell.getDisplayValue()) : cellAfter_(cell.getDisplayValue(), req.pass, req.clear, date);
       if (values[label]) cell.setNumberFormat('@').setValue(values[label]); else cell.clearContent();
     });
+    if (undo) return { ok: true, values: values };
     if (!req.pass) passColors_(sh, T); // 예전 시트에도 재시험 색이 생기게
     if (!req.clear) {
       logSheet_().appendRow([Utilities.formatDate(now, tz, 'yyyy-MM-dd HH:mm'), [row.grade, row.cls].filter(String).join(' '), row.book, row.name,
