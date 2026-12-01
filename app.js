@@ -31,7 +31,7 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         bookId: state.bookId,
         days: Array.from(state.selected),
-        mode: s.mode, hint: s.hint,
+        layout: s.mode, hint: s.hint, // 옛 mode 값은 예전 기본값(무작위)이 자동 저장된 것이라 읽지 않음
         title: state.titleEdited ? s.title : ''
       }));
     } catch (e) { /* 저장 불가(사생활 보호 모드 등) — 무시 */ }
@@ -105,7 +105,7 @@
     return {
       meaning: toInt($('meaningCount').value),
       spelling: toInt($('spellingCount').value),
-      mode: radioValue('mode') || 'random',
+      mode: radioValue('mode') || 'byday',
       columns: 3, // 시험지는 항상 3단
       fontSize: 14, // 글자 크기는 '보통'으로 고정
       hint: $('hint').checked,
@@ -1233,7 +1233,7 @@
   function progSettings() {
     return {
       type: radioValue('progType') || 'meaning',
-      mode: radioValue('progMode') || 'random',
+      mode: radioValue('progMode') || 'byday',
       ans: radioValue('progAns') || 'each',
       date: $('progDate').value,
       hint: false,
@@ -1479,7 +1479,7 @@
     // 문항 수는 저장하지 않고 항상 '뜻 100%'로 시작
     $('meaningCount').value = 0;
     $('spellingCount').value = 0;
-    if (sv.mode) { var r = document.querySelector('input[name="mode"][value="' + sv.mode + '"]'); if (r) r.checked = true; }
+    if (sv.layout) { var r = document.querySelector('input[name="mode"][value="' + sv.layout + '"]'); if (r) r.checked = true; }
     $('hint').checked = !!sv.hint;
     if (sv.title) { $('title').value = sv.title; state.titleEdited = true; }
   }
