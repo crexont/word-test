@@ -16,8 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기, 18: ↶ 를 요청 한 번(undo)으로·학생 추가 때 표 아래 메모 보호)
-var VERSION = 18;
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기, 18: ↶ 를 요청 한 번(undo)으로·학생 추가 때 표 아래 메모 보호, 19: 쓰기가 실패해도 표가 비지 않게·학년 빈칸 막기·표 전체 텍스트 형식)
+var VERSION = 19;
 
 var UNIT_RE = /^\d+\s*[-~]\s*\d+$|^\d+$/;
 
@@ -206,6 +206,8 @@ function needCls_(rows, grade, cls, self) {
 
 function setRow_(T, row, grade, cls, book) {
   var L = T.L;
+  // 빈 학년 칸은 읽을 때 위 학생의 학년을 이어받는다
+  if (L.iGrade >= 0 && !grade) throw new Error('학년을 적어 주세요.');
   row.grade = L.iGrade >= 0 ? grade : '';
   row.cls = L.iCls >= 0 ? cls : '';
   row.book = book;
@@ -243,20 +245,22 @@ function writeTable_(sh, T, maxDays) {
   // 머리글 아래 ~ 마지막 학생 줄을 한 번에 정리 (학년·교재 병합은 이 안에만 있으므로 "일부 병합" 오류가 나지 않음)
   var area = sh.getRange(T.first, 1, span, W);
   area.breakApart();
-  area.clearContent();
+  if (!old) area.clearFormat(); // 학생이 없던 표: 끼운 줄이 머리글 서식(남색·흰 글씨)을 물려받으므로
+  area.setNumberFormat('@'); // 비고의 앞자리 0 등이 숫자로 바뀌지 않게
   if (L.units.length) {
     var c0 = L.units[0].col, nc = L.units[L.units.length - 1].col - c0 + 1;
-    sh.getRange(T.first, c0 + 1, span, nc).setBackground(null).setNumberFormat('@');
+    sh.getRange(T.first, c0 + 1, span, nc).setBackground(null);
   }
-  // 표 아래로 남는 줄은 서식도 지움 (학생이 줄었을 때)
+  // 먼저 쓰고 나서 남는 줄을 지운다 (지우고 쓰면, 쓰기가 거부됐을 때 표가 통째로 빈다)
+  var table = n && sh.getRange(T.first, 1, n, W);
+  if (n) table.setValues(T.rows.map(function (x) { return x.v; }));
+  SpreadsheetApp.flush();
   if (span > n) {
-    sh.getRange(T.first + n, 1, span - n, W)
-      .setBorder(false, false, false, false, false, false)
-      .setBackground(null).setFontWeight('normal').setFontColor(null);
+    // 머리글(고정 줄)만 남게는 지울 수 없으므로 한 줄은 남긴다
+    if (sh.getMaxRows() - (span - n) < T.first) sh.insertRowAfter(sh.getMaxRows());
+    sh.deleteRows(T.first + n, span - n);
   }
   if (!n) { styleSheet_(sh, T); return; }
-  var table = sh.getRange(T.first, 1, n, W);
-  table.setValues(T.rows.map(function (x) { return x.v; }));
   // 학생 수와 상관없이 같은 모양: 테두리, 이름 굵게·가운데, Day 칸 가운데·작은 글씨
   table.setBorder(true, true, true, true, true, true, '#bfbfbf', SpreadsheetApp.BorderStyle.SOLID).setVerticalAlignment('middle');
   sh.getRange(T.first, L.iName + 1, n, 1).setFontWeight('bold').setHorizontalAlignment('center');
@@ -477,7 +481,13 @@ function cellAfter_(value, pass, clear, date) {
   else if (!clear) parts.push('재' + date);
   return parts.join(', ');
 }
-function cellAfterUndo_(value) { var parts = parts_(value); parts.pop(); return parts.join(', '); }
+function isPass_(s) { return s.charAt(0) !== '재' && /\d/.test(s); }
+function cellAfterUndo_(value) {
+  var parts = parts_(value), i = parts.length - 1;
+  while (i >= 0 && !isPass_(parts[i])) i--;
+  if (i >= 0) parts.splice(i, 1);
+  return parts.join(', ');
+}
 
 // action 'undo'(↶): 그 Day 칸들의 마지막 날짜 하나씩 지움. 기록 탭은 그대로 둔다
 function record_(req) {

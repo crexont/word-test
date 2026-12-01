@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="img/favicon.png">
 <meta name="theme-color" content="#f3f6fc">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="style.css?v=20261120e">
+<link rel="stylesheet" href="style.css?v=20261202a">
 </head>
 <body>
 <div class="layout">
@@ -31,7 +31,7 @@
 
     <!-- 진도표 화면 -->
     <div class="prog" id="progView" hidden>
-      <div class="sheet-status" id="sheetBox">
+      <div class="sheet-status">
         <span class="tiny status" id="sheetStatus"></span>
         <label class="admin-key">관리 키 <input type="password" id="adminKey" autocomplete="off" spellcheck="false" placeholder="학생 추가·수정·삭제용"></label>
         <button type="button" class="btn small" id="adminKeySave">저장</button>
@@ -92,7 +92,7 @@
           <div class="block-head">
             <h2>학생 <span class="accent" id="progCount"></span></h2>
             <div class="head-btns">
-              <button type="button" class="btn small admin-only" id="stuAdd" hidden>＋ 학생 추가</button>
+              <button type="button" class="btn small" id="stuAdd" hidden>＋ 학생 추가</button>
               <button type="button" class="btn small" id="printSheet" title="지금 보이는 학년의 진도표를 A4 가로로 인쇄">🖨 진도표</button>
               <button type="button" class="btn small" id="progRefresh">↻ 새로고침</button>
               <button type="button" class="btn small" id="progNone">선택 해제</button>
@@ -228,7 +228,7 @@
   <option value="중1"><option value="중2"><option value="중3"><option value="고1"><option value="고2"><option value="고3">
 </datalist>
 
-<script src="app.js?v=20261202a"></script>
+<script src="app.js?v=20261202b"></script>
 <div id="sheetPrint" class="sheet-print"></div>
 </body>
 </html>

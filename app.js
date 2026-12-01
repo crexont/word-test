@@ -77,7 +77,6 @@
     }
     return out.join(', ');
   }
-  function dayLabel(d) { return 'Day ' + (d < 10 ? '0' + d : d); }
 
   function fetchJSON(url) {
     return fetch(url, { cache: 'no-cache' }).then(function (r) {
@@ -160,15 +159,19 @@
       btn.className = 'book-card' + (b.id === state.bookId ? ' active' : '');
       btn.innerHTML = coverHTML(b, idx) + '<span class="b-title">' + esc(b.title) + '</span>' +
         (b.scope ? '<span class="b-scope' + (b.scope.indexOf('파생어') >= 0 ? ' deriv' : '') + '">' + esc(b.scope) + '</span>' : '');
-      btn.addEventListener('click', function () { if (b.id !== state.bookId) loadBook(b.id, null); });
+      btn.addEventListener('click', function () { if (!btn.classList.contains('active')) loadBook(b.id, null); });
       list.appendChild(btn);
     });
   }
+  var loadNo = 0; // 늦게 온 교재가 나중에 고른 교재를 덮지 않게
   function loadBook(id, restoreDays) {
     var info = state.books.find(function (b) { return b.id === id; });
     if (!info) return Promise.resolve(false);
-    qsa('.book-card').forEach(function (el, i) { el.classList.toggle('active', state.books[i].id === id); });
+    var no = ++loadNo;
+    var mark = function (on) { qsa('.book-card').forEach(function (el, i) { el.classList.toggle('active', state.books[i].id === on); }); };
+    mark(id);
     return getBookData(id).then(function (data) {
+      if (no !== loadNo) return false;
       var changed = state.bookId !== id;
       state.bookId = id;
       state.book = { title: data.title || info.title, short: info.short || '', days: (data.days || []).slice() };
@@ -191,6 +194,8 @@
       update();
       return true;
     }).catch(function (err) {
+      if (no !== loadNo) return false;
+      mark(state.bookId); // 못 받은 교재는 다시 누를 수 있게
       if (view !== 'prog') {
         $('emptyMsg').textContent = bookErrorText(err);
         $('emptyMsg').hidden = false;
@@ -717,9 +722,11 @@
     if (!k) return null;
     var exact = state.books.find(function (b) { return [b.short, b.title, b.id].some(function (x) { return keyOf(x) === k; }); });
     if (exact) return exact;
-    return state.books.find(function (b) {
+    // 일부만 맞는 교재가 딱 하나일 때만 (여럿이면 엉뚱한 책의 시험지가 나오므로 못 찾은 것으로)
+    var some = state.books.filter(function (b) {
       return [b.short, b.title].some(function (x) { var kx = keyOf(x); return kx && (k.indexOf(kx) >= 0 || kx.indexOf(k) >= 0); });
-    }) || null;
+    });
+    return some.length === 1 ? some[0] : null;
   }
   function parseUnit(label) {
     var m = /^(\d+)(?:-(\d+))?$/.exec(label);
@@ -746,7 +753,7 @@
   //  '재11/18' 은 재시험 표시라 통과 날짜로 세지 않음
   function partsOf(row, u) { return splitCell(row.cells[u.label]); }
   function passesOf(row, u) {
-    return partsOf(row, u).filter(function (s) { return s.charAt(0) !== '재'; });
+    return partsOf(row, u).filter(isPass);
   }
   // 시트에 저장하기 전에 화면에 먼저 보일 칸 값 (Code.gs의 cellAfter_ / cellAfterUndo_와 같은 규칙)
   function todayMD() { var d = new Date(); return (d.getMonth() + 1) + '/' + d.getDate(); }
@@ -756,7 +763,22 @@
     if (pass) parts.push(date); else if (!clear) parts.push('재' + date);
     return parts.join(', ');
   }
-  function cellAfterUndo(value) { var parts = splitCell(value); parts.pop(); return parts.join(', '); }
+  // 통과 날짜인지: 재시험 표시('재11/18')와 숫자 없는 글('결석')은 통과가 아님
+  function isPass(s) { return s.charAt(0) !== '재' && /\d/.test(s); }
+  function cellAfterUndo(value) {
+    var parts = splitCell(value), i = parts.length - 1;
+    while (i >= 0 && !isPass(parts[i])) i--;
+    if (i >= 0) parts.splice(i, 1);
+    return parts.join(', ');
+  }
+  // '11/18' 이 며칠 전인지 (연도가 없으므로 내일보다 뒤면 작년으로 봄. 날짜가 아니면 Infinity)
+  function daysAgo(s) {
+    var m = String(s).match(/\d+/g), now = new Date();
+    if (!m || m.length < 2) return Infinity;
+    var ago = function (y) { return Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(y, m[m.length - 2] - 1, +m[m.length - 1])) / 864e5); };
+    var n = ago(now.getFullYear());
+    return n < -1 ? ago(now.getFullYear() - 1) : n;
+  }
 
   // 다음 범위에 재시험 표시가 있으면 그 날짜 ('11/18'), 없으면 ''
   function retestOf(row, st) {
@@ -771,7 +793,7 @@
   // 학생 한 줄의 상태
   //  회독(round): 모든 Day 칸의 날짜 개수 중 가장 작은 값 + 1 (1회독을 다 마치면 2회독 Day 1부터)
   //  다음 범위: 이번 회독에서 아직 통과하지 않은 첫 칸부터 '칸 수'만큼 (이어진 칸만)
-  //  최근: 마지막으로 같은 날짜에 통과한 칸들
+  //  최근: 가장 최근 날짜에 통과한 칸과, 그 앞에 이어진 같은 날짜·같은 회독 칸들
   function studentInfo(row) {
     var book = matchBook(row.book);
     var units = prog.data.units.map(parseUnit).filter(Boolean).sort(function (x, y) { return x.a - y.a; });
@@ -792,15 +814,15 @@
       next = joinUnits(pick);
     }
 
-    // 이번 회독에 통과한 칸이 있으면 그중 마지막 묶음, 없으면(새 회독 시작 직후) 지난 회독의 마지막 묶음
-    var last = null, li = -1, nth = round - 1;
-    for (var x = inRange.length - 1; x >= 0; x--) { if (cnt(inRange[x]) >= round) { li = x; break; } }
-    if (li < 0 && round > 1) { li = inRange.length - 1; nth = round - 2; }
+    var lastDate = function (u) { return passesOf(row, u)[cnt(u) - 1]; };
+    var last = null, li = -1;
+    inRange.forEach(function (u, x) {
+      if (cnt(u) && (li < 0 || daysAgo(lastDate(u)) <= daysAgo(lastDate(inRange[li])))) li = x;
+    });
     if (li >= 0) {
-      var dateAt = function (u) { return passesOf(row, u)[nth]; };
-      var date = dateAt(inRange[li]), grp = [inRange[li]];
-      for (var y = li - 1; y >= 0 && cnt(inRange[y]) === nth + 1 && dateAt(inRange[y]) === date && inRange[y].b === grp[0].a - 1; y--) grp.unshift(inRange[y]);
-      last = { range: joinUnits(grp), date: date, round: nth + 1 };
+      var date = lastDate(inRange[li]), n = cnt(inRange[li]), grp = [inRange[li]];
+      for (var y = li - 1; y >= 0 && cnt(inRange[y]) === n && lastDate(inRange[y]) === date && inRange[y].b === grp[0].a - 1; y--) grp.unshift(inRange[y]);
+      last = { range: joinUnits(grp), date: date, round: n };
     }
     return { book: book, next: next, last: last, done: done, total: inRange.length, count: count, round: round };
   }
@@ -829,13 +851,25 @@
       check('재시험', { 1: '11/1', 2: '11/1', 3: '재11/5' }, { next: '3-4', retest: '11/5', last: '1-2@11/1' });
       check('중간 빈칸', { 1: '11/1', 3: '11/1' }, { next: '2', done: 2 });
       check('1회독 끝', { 1: '11/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '1-2', round: 2, done: 0, last: '1-4@11/1' });
-      check('2회독 중', { 1: '11/1, 11/9', 2: '11/1, 11/9', 3: '11/1', 4: '11/1' }, { next: '3-4', round: 2, done: 2, last: '1-2@11/9' });
+      // 날짜 순서를 따지는 점검은 오늘을 기준으로 (연도가 없는 날짜라 고정하면 해가 바뀔 때 깨짐)
+      var ago = function (n) { var d = new Date(); d.setDate(d.getDate() - n); return (d.getMonth() + 1) + '/' + d.getDate(); };
+      var A = ago(20), B = ago(9);
+      check('2회독 중', { 1: A + ', ' + B, 2: A + ', ' + B, 3: A, 4: A }, { next: '3-4', round: 2, done: 2, last: '1-2@' + B });
+      check('빈칸을 나중에 채움', { 1: A, 2: ago(0), 3: B, 4: B }, { last: '2@' + ago(0) });
+      check('빈칸 + 2회독 날짜', { 1: A + ', ' + B, 3: A + ', ' + B }, { next: '2', last: '3@' + B });
+      check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
+      if (daysAgo(ago(0)) !== 0 || daysAgo(ago(300)) !== 300) { fail++; console.error('selftest daysAgo'); }
+      // 교재 이름: 일부만 맞을 때는 딱 한 권일 때만
+      state.books = [{ id: 'a', title: '수능필수', short: '' }, { id: 'b', title: '수능2000', short: '' }];
+      if (matchBook('수능') || (matchBook('필수') || {}).id !== 'a') { fail++; console.error('selftest 교재 이름'); }
+      state.books = [{ id: 't', title: '점검용', short: '점검', maxDay: 4 }];
       [[cellAfterRecord('', true, false, '11/20'), '11/20'],
        [cellAfterRecord('11/1, 재11/5', true, false, '11/20'), '11/1, 11/20'],
        [cellAfterRecord('11/1', false, false, '11/20'), '11/1, 재11/20'],
        [cellAfterRecord('재11/5', false, true, '11/20'), ''],
        [cellAfterUndo('11/1, 11/9'), '11/1'],
-       [cellAfterUndo('11/1'), '']].forEach(function (c, i) {
+       [cellAfterUndo('11/1'), ''],
+       [cellAfterUndo('11/1, 재11/5'), '재11/5']].forEach(function (c, i) {
         if (c[0] !== c[1]) { fail++; console.error('selftest 칸 계산 ' + i + ': ' + c[0] + ', 기대 ' + c[1]); }
       });
       if (!/^\d{1,2}\/\d{1,2}$/.test(todayMD())) { fail++; console.error('selftest todayMD: ' + todayMD()); }
@@ -890,7 +924,11 @@
     if (!fromQueue && saveQ.length) { setStatus('저장 중 ' + saveQ.length + '건 — 끝난 뒤에 다시 불러오세요.'); return Promise.resolve(); }
     if (!fromQueue) setStatus('불러오는 중…');
     $('progRefresh').disabled = true;
+    var at = saveDone;
     return api('GET').then(function (j) {
+      // 읽는 동안 저장이 있었으면 옛 값일 수 있으므로 버리고, 저장이 끝난 뒤 다시 읽는다
+      if (!fromQueue && saveQ.length) { reloadAfter = true; return; }
+      if (!fromQueue && at !== saveDone) return loadSheet();
       // 체크한 학생은 이름+교재로 다시 찾는다 (학생 추가·삭제로 행 번호가 바뀌어도 같은 학생 유지)
       var oldRows = prog.data ? prog.data.rows : [];
       var selWho = oldRows.filter(function (x) { return prog.selected.has(x.r); }).map(function (x) { return whoOf(x, oldRows); });
@@ -899,12 +937,10 @@
       prog.selected = new Set(selWho.map(function (w) { return nthOf(j.rows, w); }).filter(Boolean).map(function (x) { return x.r; }));
       saveQ.forEach(function (job) { job.apply(); }); // 아직 저장 안 된 변경은 화면에 다시 얹는다
       if (!fromQueue) setStatus('연결됨 · ' + j.sheet + ' · 학생 ' + j.rows.length + '명', 'ok');
-      $('sheetBox').classList.add('connected');
       renderProgList();
       renderBatchSoon();
     }).catch(function (err) {
       setStatus('불러오지 못했습니다: ' + err.message, 'err');
-      $('sheetBox').classList.remove('connected');
       if (fromQueue) throw err;
     }).then(function () { $('progRefresh').disabled = false; }, function (err) { $('progRefresh').disabled = false; throw err; });
   }
@@ -912,6 +948,8 @@
   // ---------- 저장 줄: 화면은 먼저 바꾸고, 시트 저장은 뒤에서 하나씩 ----------
   //  job: { label, apply(): 화면 데이터에 변경 얹기(다시 읽은 뒤에도 다시 부름), run(): 시트 저장 Promise, reload: 저장 뒤 다시 읽기 }
   var saveQ = [], saveRunning = false;
+  var saveDone = 0;        // 끝난(성공·실패) 저장 수
+  var reloadAfter = false; // 저장이 다 끝나면 시트를 다시 읽을지
   // 학생 찾기: 이름+교재, 같은 이름+교재가 여럿이면 그중 몇 번째인지(n)까지
   function whoKey(x) { return x.name + '|' + x.book; }
   function nthOf(rows, who) { return rows.filter(function (x) { return whoKey(x) === whoKey(who); })[who.n] || null; }
@@ -935,19 +973,29 @@
   }
   function nextSave(lastLabel) {
     var job = saveQ[0];
-    if (!job) { saveRunning = false; setStatus('저장됨: ' + lastLabel, 'ok'); return; }
+    if (!job) {
+      saveRunning = false;
+      setStatus('저장됨: ' + lastLabel, 'ok');
+      if (reloadAfter) { reloadAfter = false; loadSheet(); }
+      return;
+    }
     saveRunning = true;
     setStatus('저장 중 ' + saveQ.length + '건… ' + job.label);
     Promise.resolve().then(job.run).then(function () {
+      saveDone++;
       saveQ.shift();
       // 저장은 끝났으니, 다시 읽기가 실패해도 저장 실패로 치지 않는다 (다시 누르면 학생이 두 번 들어감)
       return job.reload ? loadSheet(true).catch(function () { job.label += ' (시트를 다시 읽지 못함 — ↻ 를 눌러 주세요)'; }) : renderProgList();
     }).then(function () { nextSave(job.label); }, function (err) {
+      saveDone++;
+      var dropped = saveQ.length - 1;
       saveQ = []; // 남은 변경은 버리고 시트의 실제 상태로 되돌린다
       loadSheet(true).then(function () { return '화면을 시트 상태로 되돌렸습니다'; }, function () { return '시트를 다시 읽지 못했습니다. ↻ 를 눌러 확인하세요'; })
         .then(function (after) {
           saveRunning = false;
-          setStatus('저장 실패: ' + job.label + ' — ' + err.message + ' (' + after + ')', 'err');
+          var msg = '저장 실패: ' + job.label + ' — ' + err.message + (dropped ? ' · 뒤에 있던 ' + dropped + '건도 저장하지 않음' : '') + ' (' + after + ')';
+          setStatus(msg, 'err');
+          alert(msg); // 상태 줄은 다음 저장 글에 덮이므로 창으로도 알린다
           if (saveQ.length) nextSave(); // 되돌리는 동안 새로 누른 것은 저장
         });
     });
@@ -1249,8 +1297,10 @@
   }
 
   // 선택한 학생들의 시험지를 학생 순서대로 이어서 만든다
+  var batchNo = 0; // 늦게 온 교재가 나중 선택을 덮지 않게, 마지막 요청만 그린다
   function renderBatch(force) {
     if (view !== 'prog') return;
+    var no = ++batchNo;
     var ps = progSettings();
     var rows = prog.data ? prog.data.rows.filter(function (x) { return prog.selected.has(x.r); }) : [];
     var jobs = rows.map(function (row) { return { row: row, st: studentInfo(row) }; })
@@ -1264,7 +1314,7 @@
     if (msg) { $('testPages').innerHTML = ''; $('answerPages').innerHTML = ''; return; }
 
     Promise.all(jobs.map(function (j) { return getBookData(j.st.book.id); })).then(function (datas) {
-      if (view !== 'prog') return;
+      if (view !== 'prog' || no !== batchNo) return;
       $('scaler').style.transform = 'none';
       var testBox = $('testPages'), ansBox = $('answerPages');
       testBox.innerHTML = ''; ansBox.innerHTML = '';
@@ -1275,23 +1325,27 @@
         var pool = poolFrom(data, days);
         var n = pool.length;
         var nm = ps.type === 'meaning' ? n : ps.type === 'spelling' ? 0 : Math.ceil(n / 2);
-        var key = [j.row.r, j.row.name, j.st.book.id, j.st.round, u.label, ps.type, ps.mode].join('|');
+        // 줄 번호는 학생 추가·삭제로 바뀌므로 쓰지 않는다 (나중에 뽑은 답지의 순서가 달라짐)
+        var key = [whoOf(j.row).n, j.row.name, j.row.book, j.st.book.id, j.st.round, u.label, ps.type, ps.mode].join('|');
         if (force || !prog.qcache[key]) prog.qcache[key] = makeQuestions(pool, nm, n - nm, ps.mode);
         var qs = prog.qcache[key];
         var title = (j.st.book.short || j.st.book.title) + ' Day ' + u.label + (j.st.round > 1 ? ' (' + j.st.round + '회독)' : '');
-        var s = { date: ps.date, hint: false, fontSize: 14, columns: 3, mode: ps.mode };
         var heading = function (d) { return 'Day ' + d; };
         var tw = document.createElement('div'); tw.className = 'student-set';
-        tw.setAttribute('data-student', i); tw.setAttribute('data-kind', 'test');
+        tw.setAttribute('data-kind', 'test');
         testBox.appendChild(tw);
-        renderTestFit(qs, s, title, { into: tw, name: j.row.name, heading: heading });
+        renderTestFit(qs, ps, title, { into: tw, name: j.row.name, heading: heading });
         var aw = document.createElement('div'); aw.className = 'student-set';
-        aw.setAttribute('data-student', i); aw.setAttribute('data-kind', 'answer');
+        aw.setAttribute('data-kind', 'answer');
         (ps.ans === 'each' ? testBox : ansBox).appendChild(aw);
-        renderAnswersFit(qs, s, title, { into: aw, name: j.row.name, heading: heading });
+        renderAnswersFit(qs, ps, title, { into: aw, name: j.row.name, heading: heading });
+        // 끝난 학생은 잠깐 숨긴다 (보이는 채로 두면 다음 학생 크기를 맞출 때마다 함께 다시 계산되어 매우 느림)
+        tw.hidden = aw.hidden = true;
       });
+      qsa('.student-set').forEach(function (w) { w.hidden = false; });
       fitPreview();
     }).catch(function (err) {
+      if (view !== 'prog' || no !== batchNo) return;
       $('emptyMsg').textContent = bookErrorText(err);
       $('emptyMsg').hidden = false;
     });
@@ -1350,10 +1404,7 @@
     $('stuDlg').showModal();
     $('stuName').focus();
   }
-  function stuBusy(on, msg) {
-    ['stuSave', 'stuDelete', 'stuCancel'].forEach(function (id) { $(id).disabled = on; });
-    if (msg) { $('stuErr').textContent = msg; $('stuErr').hidden = false; }
-  }
+  function stuError(msg) { $('stuErr').textContent = msg; $('stuErr').hidden = false; }
   function adminCall(body) {
     body.key = prog.adminKey;
     body.maxDays = maxDaysMap();
@@ -1364,10 +1415,12 @@
   }
   function saveStudent() {
     var grade = $('stuGrade').value.trim(), cls = prog.data.hasCls ? $('stuCls').value.trim() : '', book = $('stuBook').value, name = $('stuName').value.trim(), note = $('stuNote').value.trim();
-    if (!name) { stuBusy(false, '이름을 적어 주세요.'); return; }
+    if (!name) { stuError('이름을 적어 주세요.'); return; }
+    // 학년이 비면 시트에서 위 학생의 학년으로 읽히므로 막는다 (Code.gs setRow_와 같은 규칙)
+    if (!grade && prog.data.rows.some(function (r) { return r.grade; }) && (!editing || editing.grade)) { stuError('학년을 적어 주세요.'); return; }
     // 반이 있는 학년인데 분반이 비면 시트에서 위 학생의 반으로 읽히므로 막는다 (Code.gs needCls_와 같은 규칙)
     if (prog.data.hasCls && !cls && prog.data.rows.some(function (r) { return r !== editing && r.grade === grade && r.cls; })) {
-      stuBusy(false, '분반을 적어 주세요 (' + (grade || '이 학년') + '에는 반이 있습니다).'); return;
+      stuError('분반을 적어 주세요 (' + (grade || '이 학년') + '에는 반이 있습니다).'); return;
     }
     $('stuDlg').close();
     if (!editing) {
@@ -1440,7 +1493,7 @@
       el.addEventListener('change', function () { renderBatchSoon(); });
     });
     $('progDate').addEventListener('change', function () { renderBatchSoon(); });
-    $('progDate').value = todayStr();
+    $('progDate').value = autoDate;
     // 양면 인쇄 스위치: 시험지 만들기 탭과 진도표 탭이 같은 설정을 쓴다
     var dup = lsGet('wordTest.duplex') !== 'off';
     ['genDuplex', 'progDuplex'].forEach(function (id) {
@@ -1473,6 +1526,18 @@
     document.body.classList.remove('print-test', 'print-answer', 'print-both');
     qsa('.page.pad-page').forEach(function (p) { p.remove(); });
   });
+
+  // 창을 밤새 열어 두었다가 돌아오면 날짜를 오늘로 (직접 고친 날짜는 그대로)
+  var autoDate = todayStr();
+  function freshDate() {
+    var t = todayStr(), old = autoDate;
+    if (t === old) return;
+    autoDate = t;
+    ['date', 'progDate'].forEach(function (id) { if ($(id).value === old) $(id).value = t; });
+    if (view === 'prog') renderBatchSoon(); else update();
+  }
+  window.addEventListener('focus', freshDate);
+  document.addEventListener('visibilitychange', freshDate);
 
   // ---------- 초기화 ----------
   function applySaved(sv) {
@@ -1555,7 +1620,7 @@
     var sv = loadSaved();
     qsa('.toolbar button').forEach(function (b) { b.disabled = true; }); // 교재를 고르기 전에는 비활성
     applySaved(sv);
-    $('date').value = todayStr();
+    $('date').value = autoDate;
     bind();
     bindProgress();
     fetchJSON('data/books.json').then(function (books) {

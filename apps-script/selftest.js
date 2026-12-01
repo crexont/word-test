@@ -44,6 +44,7 @@ assert.doesNotThrow(function () { needCls_([rows[3], rows[0]], '중3', '', rows[
 // ↶: 마지막 날짜 하나만 지움 (app.js cellAfterUndo와 같음)
 assert.strictEqual(cellAfterUndo_('11/1, 11/9'), '11/1');
 assert.strictEqual(cellAfterUndo_('11/1'), '');
+assert.strictEqual(cellAfterUndo_('11/1, 재11/5'), '재11/5'); // 재시험 표시가 아니라 통과 날짜를 지움
 
 // 가짜 시트: 값만 기억하고, 서식·병합 호출은 그냥 받아 넘긴다
 function fakeSheet(grid) {
@@ -62,7 +63,7 @@ function fakeSheet(grid) {
       getDisplayValue: function () { return String(at(r - 1)[c - 1]); },
       getBackgrounds: function () { return cells(function () { return '#ffffff'; }); },
       getFontColors: function () { return cells(function () { return '#000000'; }); },
-      setValues: function (v) { v.forEach(function (line, i) { line.forEach(function (x, j) { at(r - 1 + i)[c - 1 + j] = x; }); }); return p; },
+      setValues: function (v) { if (failSet) throw new Error('쓰기 거부'); v.forEach(function (line, i) { line.forEach(function (x, j) { at(r - 1 + i)[c - 1 + j] = x; }); }); return p; },
       setValue: function (x) { at(r - 1)[c - 1] = x; return p; },
       clearContent: function () { cells(function (i, j) { at(i)[j] = ''; }); return p; }
     };
@@ -73,12 +74,17 @@ function fakeSheet(grid) {
     getDataRange: function () { return range(1, 1, grid.length, W); },
     getRange: range, getLastColumn: function () { return W; }, getMaxRows: function () { return grid.length; },
     insertRowsAfter: function (after, n) { for (var k = 0; k < n; k++) grid.splice(after, 0, new Array(W).fill('')); },
+    insertRowAfter: function (after) { grid.splice(after, 0, new Array(W).fill('')); },
+    deleteRows: function (from, n) { grid.splice(from - 1, n); },
     getConditionalFormatRules: function () { return []; }, getName: function () { return '진도표'; }
   };
   return new Proxy(sh, { get: function (t, k) { return k in t ? t[k] : function () {}; } });
 }
 var current, chain = new Proxy({}, { get: function () { return function () { return chain; }; } });
-var SpreadsheetApp = { getActiveSpreadsheet: function () { return { getSheets: function () { return [current]; } }; }, BorderStyle: {}, newConditionalFormatRule: function () { return chain; } };
+var logged = [], failSet = false;
+var SpreadsheetApp = { getActiveSpreadsheet: function () { return { getSheets: function () { return [current]; }, getSheetByName: function () { return { appendRow: function (x) { logged.push(x); } }; } }; }, flush: function () {}, BorderStyle: {}, newConditionalFormatRule: function () { return chain; } };
+var Session = { getScriptTimeZone: function () { return 'Asia/Seoul'; } };
+var Utilities = { formatDate: function (d, tz, f) { return f === 'M/d' ? '11/20' : '2026-11-20 10:00'; } };
 var LockService = { getScriptLock: function () { return { waitLock: function () {}, releaseLock: function () {} }; } };
 
 // 학생 추가: 표 바로 아래 메모는 지워지지 않고 아래로 밀린다
@@ -91,9 +97,39 @@ ADMIN_ACTIONS.addStudent({ grade: '중3', cls: 'A반', book: '수능2000', name:
 assert.deepStrictEqual(grid.map(function (r) { return r[3]; }), ['이름', '가', '나', '다', '']);
 assert.strictEqual(grid[4][0], '메모: 보강 금요일');
 assert.strictEqual(grid[1][4], '11/1'); // 통과 기록 유지
-// 삭제해도 메모는 그대로
+// 삭제해도 메모는 그대로, 빈 줄을 남기지 않음
 ADMIN_ACTIONS.deleteStudent({ r: 3, name: '나' });
-assert.deepStrictEqual(grid.map(function (r) { return r[3]; }), ['이름', '가', '다', '', '']);
-assert.strictEqual(grid[4][0], '메모: 보강 금요일');
+assert.deepStrictEqual(grid.map(function (r) { return r[3]; }), ['이름', '가', '다', '']);
+assert.strictEqual(grid[3][0], '메모: 보강 금요일');
+
+// 학년을 비우면 위 학생의 학년으로 읽히므로 막는다
+assert.throws(function () { ADMIN_ACTIONS.addStudent({ grade: '', cls: 'A반', book: '수능2000', name: '라' }); }, /학년/);
+assert.throws(function () { ADMIN_ACTIONS.updateStudent({ r: 2, name: '가', set: { grade: '' } }); }, /학년/);
+
+// 쓰기가 거부돼도 원래 기록이 남아 있어야 함
+failSet = true;
+assert.throws(function () { ADMIN_ACTIONS.addStudent({ grade: '중3', cls: 'A반', book: '수능2000', name: '라' }); }, /쓰기 거부/);
+assert.throws(function () { ADMIN_ACTIONS.deleteStudent({ r: 2, name: '가' }); }, /쓰기 거부/);
+failSet = false;
+assert.deepStrictEqual(list_().rows.map(function (x) { return x.name + x.cells['1']; }), ['가11/1', '다']);
+
+// 통과 → 재시험 → 재시험 지움 → ↶: 맞는 줄·칸에만 쓰고, 기록 탭에는 통과·재시험만 쌓인다
+current = fakeSheet(grid = [['학년', '분반', '교재', '이름', '1', '2', '비고'], ['중3', 'A반', '수능2000', '가', '11/1', '', ''], ['', '', '', '나', '', '', '']]);
+function rec(o) { o.r = 3; o.name = '나'; return record_(o); }
+rec({ action: 'record', units: ['1', '2'], range: '1-2', pass: false });
+assert.deepStrictEqual(grid[2].slice(4, 6), ['재11/20', '재11/20']);
+rec({ action: 'record', units: ['2'], range: '2', clear: true });
+rec({ action: 'record', units: ['1'], range: '1', pass: true });
+assert.deepStrictEqual(grid[2].slice(4, 6), ['11/20', '']);
+assert.deepStrictEqual(logged.map(function (x) { return x.slice(1).join(); }), ['중3 A반,수능2000,나,Day 1-2,재시험', '중3 A반,수능2000,나,Day 1,통과']);
+rec({ action: 'undo', units: ['1'] });
+assert.deepStrictEqual([grid[2][4], grid[1][4], logged.length], ['', '11/1', 2]);
+assert.throws(function () { record_({ action: 'record', r: 2, name: '나', units: ['1'], pass: true }); }, /시트가 바뀌었습니다/);
+
+// 모두 지우고 다시 추가
+ADMIN_ACTIONS.deleteStudent({ r: 2, name: '가' });
+ADMIN_ACTIONS.deleteStudent({ r: 2, name: '나' });
+ADMIN_ACTIONS.addStudent({ grade: '중3', cls: 'A반', book: '수능2000', name: '다' });
+assert.deepStrictEqual(list_().rows.map(function (x) { return x.r + x.name; }), ['2다']);
 
 console.log('Code.gs selftest: 모두 통과');
