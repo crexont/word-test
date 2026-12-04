@@ -17,7 +17,6 @@
 | `data/<교재id>.json` | 교재별 Day·단어 데이터 |
 | `apps-script/Code.gs` | 진도표 구글 시트에 붙여 넣는 Apps Script |
 | `apps-script/selftest.js` | Code.gs 자체 점검 (`node apps-script/selftest.js`) |
-| `docs/superpowers/` | 기능 설계·작업 계획 기록 |
 
 ## 교재 추가하기
 
