@@ -811,16 +811,19 @@
     var next = null, i = inRange.findIndex(function (u) { return cnt(u) < round; });
     if (i >= 0) {
       var pick = [inRange[i]];
-      for (var k = i + 1; k < inRange.length && pick.length < n; k++) {
-        if (cnt(inRange[k]) >= round || inRange[k].a !== pick[pick.length - 1].b + 1) break;
-        pick.push(inRange[k]);
+      // 2겹: 바로 앞 칸(이미 통과)을 한 번 더 봄 (1-2 → 2-3 → … → 59-60 → 60-1). 통과하면 그 칸 날짜를 오늘로 바꿈
+      var back = !overlap ? null : i > 0 ? inRange[i - 1] : round > 1 && inRange.length > 1 ? inRange[inRange.length - 1] : null;
+      if (back && (i === 0 || back.b + 1 === pick[0].a)) pick.unshift(back);
+      else {
+        back = null;
+        for (var k = i + 1; k < inRange.length && pick.length < n; k++) {
+          if (cnt(inRange[k]) >= round || inRange[k].a !== pick[pick.length - 1].b + 1) break;
+          pick.push(inRange[k]);
+        }
       }
-      // 2겹: 교재 마지막 칸이면 첫 칸으로 이어서 다음 회독 (59-60 → 60-1 → 1-2)
-      if (overlap && pick.length === 1 && i === inRange.length - 1 && i > 0) pick.push(inRange[0]);
       next = joinUnits(pick);
       next.parts = pick;
-      // 2겹: 통과·재시험은 앞 칸에만 기록 (뒤 칸은 다음 범위에서 다시 봄)
-      next.rec = overlap && pick.length > 1 ? [pick[0].label] : next.units;
+      next.over = back ? [back.label] : [];
     }
 
     var lastDate = function (u) { return passesOf(row, u)[cnt(u) - 1]; };
@@ -849,7 +852,7 @@
       var got = {
         next: st.next ? st.next.label : '', round: st.round, done: st.done,
         last: st.last ? st.last.range.label + '@' + st.last.date : '', retest: retestOf(row, st),
-        rec: st.next ? st.next.rec.join(',') : ''
+        over: st.next ? st.next.over.join(',') : ''
       };
       Object.keys(want).forEach(function (k) {
         if (got[k] !== want[k]) { fail++; console.error('selftest ' + name + ': ' + k + ' = ' + got[k] + ', 기대 ' + want[k]); }
@@ -868,15 +871,15 @@
       check('빈칸을 나중에 채움', { 1: A, 2: ago(0), 3: B, 4: B }, { last: '2@' + ago(0) });
       check('빈칸 + 2회독 날짜', { 1: A + ', ' + B, 3: A + ', ' + B }, { next: '2', last: '3@' + B });
       $('progDefault').value = '2o';
-      check('2겹 처음', {}, { next: '1-2', rec: '1' });
-      check('2겹 1 통과', { 1: '11/1' }, { next: '2-3', rec: '2', done: 1 });
-      check('2겹 재시험', { 1: '11/1', 2: '재11/3' }, { next: '2-3', rec: '2', retest: '11/3' });
-      check('2겹 끝 → 첫 칸으로', { 1: '11/1', 2: '11/1', 3: '11/1' }, { next: '4-1', rec: '4', round: 1 });
-      check('2겹 마지막 두 칸', { 1: '11/1', 2: '11/1' }, { next: '3-4', rec: '3' });
-      check('2겹 2회독 시작', { 1: '11/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '1-2', rec: '1', round: 2 });
-      check('2겹 뒤 칸 통과됨', { 4: '11/1' }, { next: '1-2', rec: '1' });
-      check('2겹 사이 통과됨', { 1: '11/1', 4: '11/1' }, { next: '2-3', rec: '2' });
-      check('2겹 빈칸 하나', { 1: '11/1', 2: '11/1', 4: '11/1' }, { next: '3', rec: '3' });
+      check('2겹 처음', {}, { next: '1-2', over: '' });
+      check('2겹 1-2 통과', { 1: '11/1', 2: '11/1' }, { next: '2-3', over: '2', done: 2 });
+      check('2겹 재시험', { 1: '11/1', 2: '11/1', 3: '재11/3' }, { next: '2-3', over: '2', retest: '11/3' });
+      check('2겹 마지막', { 1: '11/1', 2: '11/1', 3: '11/1' }, { next: '3-4', over: '3' });
+      check('2겹 끝 → 첫 칸으로', { 1: '11/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '4-1', over: '4', round: 2 });
+      check('2겹 2회독 중', { 1: '11/1, 12/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '1-2', over: '1', round: 2 });
+      check('2겹 빈칸', { 1: '11/1', 3: '11/1' }, { next: '1-2', over: '1' });
+      check('2겹 처음 칸 빔', { 2: '11/1' }, { next: '1', over: '' });
+      if (cellAfterRecord(cellAfterUndo('11/1, 재11/3'), true, false, '12/5') !== '12/5') { fail++; console.error('selftest 2겹 덮어쓰기'); }
       if (makeQuestions([{ en: 'a', ko: 'a', day: 1 }, { en: 'b', ko: 'b', day: 4 }], 2, 0, 'byday', 4)[0].w.day !== 4) { fail++; console.error('selftest 4-1 순서'); }
       $('progDefault').value = '2';
       check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
@@ -1290,12 +1293,17 @@
       apply: function () {
         var x = findRow(who);
         if (!x) return;
-        next.rec.forEach(function (u) { x.cells[u] = cellAfterRecord(x.cells[u], pass, clear, date); });
+        next.units.forEach(function (u) {
+          var v = pass && next.over.indexOf(u) >= 0 ? cellAfterUndo(x.cells[u]) : x.cells[u]; // 2겹 앞 칸: 날짜를 덮어씀
+          x.cells[u] = cellAfterRecord(v, pass, clear, date);
+        });
         prog.selected.delete(x.r);
       },
       run: function () {
         var s = sheetRow(who);
-        return api('POST', { action: 'record', r: s.r, name: s.name, units: next.rec, range: next.label, pass: pass, clear: clear });
+        var rec = function () { return api('POST', { action: 'record', r: s.r, name: s.name, units: next.units, range: next.label, pass: pass, clear: clear }); };
+        // shortcut: 지우기·쓰기 두 요청이라 사이에서 실패하면 앞 칸 날짜만 빠짐(다음 범위가 그 칸부터 다시 나옴), 자주 생기면 Code.gs record_에 합치기
+        return pass && next.over.length ? api('POST', { action: 'undo', r: s.r, name: s.name, units: next.over }).then(rec) : rec();
       }
     });
   }
