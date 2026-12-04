@@ -298,7 +298,8 @@
   }
 
   // pool: [{en, ko, day}] → 번호가 붙은 문항 목록
-  function makeQuestions(pool, nMeaning, nSpelling, mode) {
+  // from: 이 Day보다 앞 Day는 뒤로 (2겹 '60-1' 이면 Day 60 다음 Day 1)
+  function makeQuestions(pool, nMeaning, nSpelling, mode, from) {
     pool = shuffle(pool);
     // 섞은 목록의 앞쪽은 뜻 쓰기, 그다음은 스펠링 쓰기 → 같은 단어가 두 유형에 중복되지 않음
     var meaning = pool.slice(0, nMeaning).map(function (w) { return { type: 'meaning', w: w }; });
@@ -307,7 +308,7 @@
     if (mode === 'byday') {
       // Day별로 무작위: Day 순서대로 묶고, 같은 Day 안에서는 섞인 순서 유지
       qs = qs.map(function (q, i) { return { q: q, i: i }; })
-        .sort(function (a, b) { return (a.q.w.day - b.q.w.day) || (a.i - b.i); })
+        .sort(function (a, b) { var o = function (d) { return d < (from || 0) ? d + 1e6 : d; }; return (o(a.q.w.day) - o(b.q.w.day)) || (a.i - b.i); })
         .map(function (x) { return x.q; });
     }
     qs.forEach(function (q, i) { q.no = i + 1; });
@@ -814,10 +815,12 @@
         if (cnt(inRange[k]) >= round || inRange[k].a !== pick[pick.length - 1].b + 1) break;
         pick.push(inRange[k]);
       }
+      // 2겹: 교재 마지막 칸이면 첫 칸으로 이어서 다음 회독 (59-60 → 60-1 → 1-2)
+      if (overlap && pick.length === 1 && i === inRange.length - 1 && i > 0) pick.push(inRange[0]);
       next = joinUnits(pick);
-      // 2겹: 통과·재시험은 앞 칸에만 기록 (뒤 칸은 다음 범위에서 다시 봄). 뒤에 이어 볼 칸이 없으면 모두 기록
-      var more = k < inRange.length && cnt(inRange[k]) < round && inRange[k].a === pick[pick.length - 1].b + 1;
-      next.rec = overlap && pick.length > 1 && more ? [pick[0].label] : next.units;
+      next.parts = pick;
+      // 2겹: 통과·재시험은 앞 칸에만 기록 (뒤 칸은 다음 범위에서 다시 봄)
+      next.rec = overlap && pick.length > 1 ? [pick[0].label] : next.units;
     }
 
     var lastDate = function (u) { return passesOf(row, u)[cnt(u) - 1]; };
@@ -868,10 +871,13 @@
       check('2겹 처음', {}, { next: '1-2', rec: '1' });
       check('2겹 1 통과', { 1: '11/1' }, { next: '2-3', rec: '2', done: 1 });
       check('2겹 재시험', { 1: '11/1', 2: '재11/3' }, { next: '2-3', rec: '2', retest: '11/3' });
-      check('2겹 끝', { 1: '11/1', 2: '11/1', 3: '11/1' }, { next: '4', rec: '4' });
-      check('2겹 마지막 두 칸', { 1: '11/1', 2: '11/1' }, { next: '3-4', rec: '3,4' });
+      check('2겹 끝 → 첫 칸으로', { 1: '11/1', 2: '11/1', 3: '11/1' }, { next: '4-1', rec: '4', round: 1 });
+      check('2겹 마지막 두 칸', { 1: '11/1', 2: '11/1' }, { next: '3-4', rec: '3' });
+      check('2겹 2회독 시작', { 1: '11/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '1-2', rec: '1', round: 2 });
       check('2겹 뒤 칸 통과됨', { 4: '11/1' }, { next: '1-2', rec: '1' });
-      check('2겹 사이 통과됨', { 1: '11/1', 4: '11/1' }, { next: '2-3', rec: '2,3' });
+      check('2겹 사이 통과됨', { 1: '11/1', 4: '11/1' }, { next: '2-3', rec: '2' });
+      check('2겹 빈칸 하나', { 1: '11/1', 2: '11/1', 4: '11/1' }, { next: '3', rec: '3' });
+      if (makeQuestions([{ en: 'a', ko: 'a', day: 1 }, { en: 'b', ko: 'b', day: 4 }], 2, 0, 'byday', 4)[0].w.day !== 4) { fail++; console.error('selftest 4-1 순서'); }
       $('progDefault').value = '2';
       check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
       if (daysAgo(ago(0)) !== 0 || daysAgo(ago(300)) !== 300) { fail++; console.error('selftest daysAgo'); }
@@ -1337,13 +1343,13 @@
       jobs.forEach(function (j, i) {
         var data = datas[i], u = j.st.next;
         var days = new Set();
-        data.days.forEach(function (d) { if (d.day >= u.a && d.day <= u.b) days.add(d.day); });
+        data.days.forEach(function (d) { if (u.parts.some(function (p) { return d.day >= p.a && d.day <= p.b; })) days.add(d.day); });
         var pool = poolFrom(data, days);
         var n = pool.length;
         var nm = ps.type === 'meaning' ? n : ps.type === 'spelling' ? 0 : Math.ceil(n / 2);
         // 줄 번호는 학생 추가·삭제로 바뀌므로 쓰지 않는다 (나중에 뽑은 답지의 순서가 달라짐)
         var key = [whoOf(j.row).n, j.row.name, j.row.book, j.st.book.id, j.st.round, u.label, ps.type, ps.mode].join('|');
-        if (force || !prog.qcache[key]) prog.qcache[key] = makeQuestions(pool, nm, n - nm, ps.mode);
+        if (force || !prog.qcache[key]) prog.qcache[key] = makeQuestions(pool, nm, n - nm, ps.mode, u.a);
         var qs = prog.qcache[key];
         var title = (j.st.book.short || j.st.book.title) + ' Day ' + u.label + (j.st.round > 1 ? ' (' + j.st.round + '회독)' : '');
         var heading = function (d) { return 'Day ' + d; };
