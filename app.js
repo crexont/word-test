@@ -880,6 +880,9 @@
       check('2겹 빈칸', { 1: '11/1', 3: '11/1' }, { next: '1-2', over: '1' });
       check('2겹 처음 칸 빔', { 2: '11/1' }, { next: '1', over: '' });
       if (cellAfterRecord(cellAfterUndo('11/1, 재11/3'), true, false, '12/5') !== '12/5') { fail++; console.error('selftest 2겹 덮어쓰기'); }
+      var st2 = studentInfo({ r: 1, book: '점검', name: '__selftest__', cells: { 1: '11/1', 2: '11/9', 3: '11/9' } });
+      if (undoRange(st2).label !== '3') { fail++; console.error('selftest 2겹 ↶: ' + undoRange(st2).label); }
+      if (recUnits(st2.next, false, false).join() !== '4' || recUnits(st2.next, true, false).join() !== '3,4') { fail++; console.error('selftest 2겹 재시험 칸'); }
       if (makeQuestions([{ en: 'a', ko: 'a', day: 1 }, { en: 'b', ko: 'b', day: 4 }], 2, 0, 'byday', 4)[0].w.day !== 4) { fail++; console.error('selftest 4-1 순서'); }
       $('progDefault').value = '2';
       check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
@@ -1195,12 +1198,22 @@
     });
   }
 
+  // 2겹은 앞 칸 날짜를 덮어써서 예전 날짜가 없으므로 ↶는 마지막 칸만 지움 (2-3 ↶ → 다음 범위 다시 2-3)
+  function undoRange(st) {
+    var r = st.last.range;
+    return st.count === '2o' && r.units.length > 1 ? joinUnits([parseUnit(r.units[r.units.length - 1])]) : r;
+  }
+  // 칸에 적을 범위: 2겹 재시험은 이미 통과한 앞 칸을 빼고 (Day 수를 바꾸면 '재'가 지울 일 없이 남으므로)
+  function recUnits(next, pass, clear) {
+    return pass || clear ? next.units : next.units.filter(function (u) { return next.over.indexOf(u) < 0; });
+  }
+
   // 통과: 다음 범위의 칸 전부에 오늘 날짜 / 되돌리기: 마지막에 같은 날짜로 통과한 칸들을 지움
   function markPass(r, undo) {
     var row = prog.data.rows.find(function (x) { return x.r === r; });
     var st = studentInfo(row);
     if (!undo) { recordJob(row, st, true, false); return; }
-    var range = st.last && st.last.range;
+    var range = st.last && undoRange(st);
     if (!range) return;
     if (!confirm(row.name + ' — Day ' + range.label + ' 통과 기록(' + st.last.date + ')을 지울까요?')) return;
     var who = whoOf(row);
@@ -1287,13 +1300,13 @@
   // 통과(pass) / 재시험 표시 / 재시험 표시 지우기(clear)
   function recordJob(row, st, pass, clear) {
     if (!st.next) return;
-    var who = whoOf(row), next = st.next, date = todayMD();
+    var who = whoOf(row), next = st.next, date = todayMD(), units = recUnits(next, pass, clear);
     queueSave({
       label: row.name + ' Day ' + next.label + (pass ? ' 통과' : clear ? ' 재시험 표시 지움' : ' 재시험'),
       apply: function () {
         var x = findRow(who);
         if (!x) return;
-        next.units.forEach(function (u) {
+        units.forEach(function (u) {
           var v = pass && next.over.indexOf(u) >= 0 ? cellAfterUndo(x.cells[u]) : x.cells[u]; // 2겹 앞 칸: 날짜를 덮어씀
           x.cells[u] = cellAfterRecord(v, pass, clear, date);
         });
@@ -1301,7 +1314,7 @@
       },
       run: function () {
         var s = sheetRow(who);
-        var rec = function () { return api('POST', { action: 'record', r: s.r, name: s.name, units: next.units, range: next.label, pass: pass, clear: clear }); };
+        var rec = function () { return api('POST', { action: 'record', r: s.r, name: s.name, units: units, range: next.label, pass: pass, clear: clear }); };
         // shortcut: 지우기·쓰기 두 요청이라 사이에서 실패하면 앞 칸 날짜만 빠짐(다음 범위가 그 칸부터 다시 나옴), 자주 생기면 Code.gs record_에 합치기
         return pass && next.over.length ? api('POST', { action: 'undo', r: s.r, name: s.name, units: next.over }).then(rec) : rec();
       }
