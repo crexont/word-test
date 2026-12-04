@@ -739,8 +739,11 @@
   // 학생별 "이번에 볼 칸 수"(Day 단위 시트면 Day 수). 이 PC 브라우저에 기억한다
   var COUNT_KEY = 'wordTest.dayCount';
   function countMap() { try { return JSON.parse(lsGet(COUNT_KEY) || '{}'); } catch (e) { return {}; } }
-  function defaultCount() { return +($('progDefault') && $('progDefault').value) || 2; }
-  function getCount(row) { var m = countMap(); return +m[keyOf(row.book) + '|' + row.name] || defaultCount(); }
+  // '2o' = 2겹: 2개씩 보되 하나씩 겹침 (1-2 → 2-3 → 3-4)
+  var CNT_OPTS = [['1', '1개'], ['2', '2개'], ['3', '3개'], ['4', '4개'], ['2o', '2겹']];
+  function cntOk(v) { return CNT_OPTS.some(function (o) { return o[0] === v; }); }
+  function defaultCount() { var v = $('progDefault') && $('progDefault').value; return cntOk(v) ? v : '2'; }
+  function getCount(row) { var v = String(countMap()[keyOf(row.book) + '|' + row.name] || ''); return cntOk(v) ? v : defaultCount(); }
   function setCount(row, n) { var m = countMap(); m[keyOf(row.book) + '|' + row.name] = n; lsSet(COUNT_KEY, JSON.stringify(m)); }
 
   // 여러 칸을 하나의 범위로: [{a,b,label}] → {a, b, label:'7-9', units:['7','8','9']}
@@ -801,17 +804,20 @@
     var inRange = units.filter(function (u) { return !max || u.a <= max; });
     var cnt = function (u) { return passesOf(row, u).length; };
     var round = inRange.length ? Math.min.apply(null, inRange.map(cnt)) + 1 : 1;
-    var count = getCount(row);
+    var count = getCount(row), overlap = count === '2o', n = overlap ? 2 : +count;
     var done = inRange.filter(function (u) { return cnt(u) >= round; }).length;
 
     var next = null, i = inRange.findIndex(function (u) { return cnt(u) < round; });
     if (i >= 0) {
       var pick = [inRange[i]];
-      for (var k = i + 1; k < inRange.length && pick.length < count; k++) {
+      for (var k = i + 1; k < inRange.length && pick.length < n; k++) {
         if (cnt(inRange[k]) >= round || inRange[k].a !== pick[pick.length - 1].b + 1) break;
         pick.push(inRange[k]);
       }
       next = joinUnits(pick);
+      // 2겹: 통과·재시험은 앞 칸에만 기록 (뒤 칸은 다음 범위에서 다시 봄). 뒤에 이어 볼 칸이 없으면 모두 기록
+      var more = k < inRange.length && cnt(inRange[k]) < round && inRange[k].a === pick[pick.length - 1].b + 1;
+      next.rec = overlap && pick.length > 1 && more ? [pick[0].label] : next.units;
     }
 
     var lastDate = function (u) { return passesOf(row, u)[cnt(u) - 1]; };
@@ -839,7 +845,8 @@
       var st = studentInfo(row);
       var got = {
         next: st.next ? st.next.label : '', round: st.round, done: st.done,
-        last: st.last ? st.last.range.label + '@' + st.last.date : '', retest: retestOf(row, st)
+        last: st.last ? st.last.range.label + '@' + st.last.date : '', retest: retestOf(row, st),
+        rec: st.next ? st.next.rec.join(',') : ''
       };
       Object.keys(want).forEach(function (k) {
         if (got[k] !== want[k]) { fail++; console.error('selftest ' + name + ': ' + k + ' = ' + got[k] + ', 기대 ' + want[k]); }
@@ -857,6 +864,15 @@
       check('2회독 중', { 1: A + ', ' + B, 2: A + ', ' + B, 3: A, 4: A }, { next: '3-4', round: 2, done: 2, last: '1-2@' + B });
       check('빈칸을 나중에 채움', { 1: A, 2: ago(0), 3: B, 4: B }, { last: '2@' + ago(0) });
       check('빈칸 + 2회독 날짜', { 1: A + ', ' + B, 3: A + ', ' + B }, { next: '2', last: '3@' + B });
+      $('progDefault').value = '2o';
+      check('2겹 처음', {}, { next: '1-2', rec: '1' });
+      check('2겹 1 통과', { 1: '11/1' }, { next: '2-3', rec: '2', done: 1 });
+      check('2겹 재시험', { 1: '11/1', 2: '재11/3' }, { next: '2-3', rec: '2', retest: '11/3' });
+      check('2겹 끝', { 1: '11/1', 2: '11/1', 3: '11/1' }, { next: '4', rec: '4' });
+      check('2겹 마지막 두 칸', { 1: '11/1', 2: '11/1' }, { next: '3-4', rec: '3,4' });
+      check('2겹 뒤 칸 통과됨', { 4: '11/1' }, { next: '1-2', rec: '1' });
+      check('2겹 사이 통과됨', { 1: '11/1', 4: '11/1' }, { next: '2-3', rec: '2,3' });
+      $('progDefault').value = '2';
       check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
       if (daysAgo(ago(0)) !== 0 || daysAgo(ago(300)) !== 300) { fail++; console.error('selftest daysAgo'); }
       // 교재 이름: 일부만 맞을 때는 딱 한 권일 때만
@@ -1097,11 +1113,11 @@
         var nextTxt = !st.book ? '-' : st.next ? 'Day ' + st.next.label : (st.total ? '완료' : '-');
         var lastTxt = st.last ? 'Day ' + st.last.range.label + ' · ' + st.last.date + (st.last.round < st.round ? ' (' + st.last.round + '회독)' : '') : '기록 없음';
         var cntOpts = '';
-        for (var n = 1; n <= 5; n++) cntOpts += '<option value="' + n + '"' + (n === st.count ? ' selected' : '') + '>' + n + '</option>';
+        CNT_OPTS.forEach(function (o) { cntOpts += '<option value="' + o[0] + '"' + (o[0] === st.count ? ' selected' : '') + '>' + o[1] + '</option>'; });
         html += '<tr class="' + (on ? 'on' : '') + '">' +
           '<td class="c-chk"><input type="checkbox" data-r="' + row.r + '"' + (on ? ' checked' : '') + (st.book && st.next ? lock : ' disabled') + '></td>' +
           '<td class="c-name">' + esc(row.name) + (row.pending ? '<span class="note">저장 중</span>' : '') + (st.round > 1 ? '<span class="round">' + st.round + '회독</span>' : '') + (retestOf(row, st) ? '<span class="retest" title="재시험 ' + esc(retestOf(row, st)) + '">재 ' + esc(retestOf(row, st)) + '</span>' : '') + (row.note ? '<span class="note" title="' + esc(row.note) + '">' + esc(row.note) + '</span>' : '') + '</td>' +
-          '<td class="c-cnt"><select data-cnt="' + row.r + '" title="이번에 볼 Day 수"' + (st.book ? lock : ' disabled') + '>' + cntOpts + '</select><span class="lbl">개</span></td>' +
+          '<td class="c-cnt"><select data-cnt="' + row.r + '" title="이번에 볼 Day 수"' + (st.book ? lock : ' disabled') + '>' + cntOpts + '</select></td>' +
           '<td class="c-next"><span class="lbl">다음</span> <b>' + esc(nextTxt) + '</b></td>' +
           '<td class="c-last" title="' + esc(lastTxt) + '"><span class="lbl">최근</span> ' + esc(lastTxt) + '</td>' +
           '<td class="c-prog"><span class="bar"><i style="width:' + (st.total ? Math.round(st.done / st.total * 100) : 0) + '%"></i></span> ' + st.done + '/' + st.total + '</td>' +
@@ -1144,7 +1160,7 @@
     qsa('#progTable select[data-cnt]').forEach(function (sel) {
       sel.addEventListener('change', function () {
         var row = prog.data.rows.find(function (x) { return x.r === +sel.getAttribute('data-cnt'); });
-        setCount(row, +sel.value);
+        setCount(row, sel.value);
         renderProgList(); renderBatchSoon();
       });
     });
@@ -1268,12 +1284,12 @@
       apply: function () {
         var x = findRow(who);
         if (!x) return;
-        next.units.forEach(function (u) { x.cells[u] = cellAfterRecord(x.cells[u], pass, clear, date); });
+        next.rec.forEach(function (u) { x.cells[u] = cellAfterRecord(x.cells[u], pass, clear, date); });
         prog.selected.delete(x.r);
       },
       run: function () {
         var s = sheetRow(who);
-        return api('POST', { action: 'record', r: s.r, name: s.name, units: next.units, range: next.label, pass: pass, clear: clear });
+        return api('POST', { action: 'record', r: s.r, name: s.name, units: next.rec, range: next.label, pass: pass, clear: clear });
       }
     });
   }
