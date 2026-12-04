@@ -829,7 +829,10 @@
     var lastDate = function (u) { return passesOf(row, u)[cnt(u) - 1]; };
     var last = null, li = -1;
     inRange.forEach(function (u, x) {
-      if (cnt(u) && (li < 0 || daysAgo(lastDate(u)) <= daysAgo(lastDate(inRange[li])))) li = x;
+      if (!cnt(u)) return;
+      var a = daysAgo(lastDate(u)), b = li < 0 ? 0 : daysAgo(lastDate(inRange[li]));
+      // 같은 날이면 회독이 많은 칸 (교재 끝 → Day 1로 넘어간 날은 Day 1이 마지막에 친 칸)
+      if (li < 0 || a < b || (a === b && cnt(u) >= cnt(inRange[li]))) li = x;
     });
     if (li >= 0) {
       var date = lastDate(inRange[li]), n = cnt(inRange[li]), grp = [inRange[li]];
@@ -879,13 +882,16 @@
       check('2겹 2회독 중', { 1: '11/1, 12/1', 2: '11/1', 3: '11/1', 4: '11/1' }, { next: '1-2', over: '1', round: 2 });
       check('2겹 빈칸', { 1: '11/1', 3: '11/1' }, { next: '1-2', over: '1' });
       check('2겹 처음 칸 빔', { 2: '11/1' }, { next: '1', over: '' });
-      if (cellAfterRecord(cellAfterUndo('11/1, 재11/3'), true, false, '12/5') !== '12/5') { fail++; console.error('selftest 2겹 덮어쓰기'); }
+      // 교재 끝 → Day 1로 넘어간 날: 최근·↶는 Day 1 (Day 4의 1회독 날짜를 지우면 안 됨)
+      var T = ago(0), st3 = studentInfo({ r: 1, book: '점검', name: '__selftest__', cells: { 1: A + ', ' + T, 2: A, 3: A, 4: T } });
+      if (st3.last.range.label + '@' + st3.last.date !== '1@' + T || undoRange(st3).label !== '1') { fail++; console.error('selftest 2겹 4-1 ↶: ' + st3.last.range.label); }      if (cellAfterRecord(cellAfterUndo('11/1, 재11/3'), true, false, '12/5') !== '12/5') { fail++; console.error('selftest 2겹 덮어쓰기'); }
       var st2 = studentInfo({ r: 1, book: '점검', name: '__selftest__', cells: { 1: '11/1', 2: '11/9', 3: '11/9' } });
       if (undoRange(st2).label !== '3') { fail++; console.error('selftest 2겹 ↶: ' + undoRange(st2).label); }
       if (recUnits(st2.next, false, false).join() !== '4' || recUnits(st2.next, true, false).join() !== '3,4') { fail++; console.error('selftest 2겹 재시험 칸'); }
       if (makeQuestions([{ en: 'a', ko: 'a', day: 1 }, { en: 'b', ko: 'b', day: 4 }], 2, 0, 'byday', 4)[0].w.day !== 4) { fail++; console.error('selftest 4-1 순서'); }
       $('progDefault').value = '2';
       check('결석은 통과 아님', { 1: A, 2: '결석' }, { next: '2-3', last: '1@' + A });
+      check('같은 날 3-4 → 1-2(2회독)', { 1: A + ', ' + B, 2: A + ', ' + B, 3: B, 4: B }, { next: '3-4', round: 2, last: '1-2@' + B });
       if (daysAgo(ago(0)) !== 0 || daysAgo(ago(300)) !== 300) { fail++; console.error('selftest daysAgo'); }
       // 교재 이름: 일부만 맞을 때는 딱 한 권일 때만
       state.books = [{ id: 'a', title: '수능필수', short: '' }, { id: 'b', title: '수능2000', short: '' }];

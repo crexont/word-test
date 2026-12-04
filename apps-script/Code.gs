@@ -16,8 +16,8 @@
 // 진도표가 있는 시트(탭) 이름. 비워 두면 첫 번째 시트를 씁니다.
 var SHEET_NAME = '';
 
-// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기, 18: ↶ 를 요청 한 번(undo)으로·학생 추가 때 표 아래 메모 보호, 19: 쓰기가 실패해도 표가 비지 않게·학년 빈칸 막기·표 전체 텍스트 형식)
-var VERSION = 19;
+// 사이트가 이 값을 보고 기능을 맞춥니다 (3: 회독 — 날짜를 이어서 적기, 4: 관리 기능, 5: 단어장 탭, 6: 관리 기능 안정화, 7: 서식 유지, 8: 교재 색을 사이트에서 지정, 9: 시트 보기 좋게, 14: 표 아래 줄·직접 만든 조건부 서식 유지, 15: 분반, 16: 기록 탭에서 점수·만점 칸 뺌, 17: 분반 빈칸 막기, 18: ↶ 를 요청 한 번(undo)으로·학생 추가 때 표 아래 메모 보호, 19: 쓰기가 실패해도 표가 비지 않게·학년 빈칸 막기·표 전체 텍스트 형식, 20: 학생 목록 읽기를 관리 기능과 같은 코드로 — 동작은 19와 같음)
+var VERSION = 20;
 
 var UNIT_RE = /^\d+\s*[-~]\s*\d+$|^\d+$/;
 
@@ -30,8 +30,7 @@ function doGet(e) {
 function doPost(e) {
   return run_(function () {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    if (req.action === 'record' || req.action === 'undo') return record_(req);
-    if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS, req.action)) {
+    if (req.action === 'record' || req.action === 'undo') return record_(req);    if (Object.prototype.hasOwnProperty.call(ADMIN_ACTIONS, req.action)) {
       checkKey_(req.key);
       useColors_(req);
       return ADMIN_ACTIONS[req.action](req);
@@ -89,21 +88,13 @@ function layout_(values) {
 }
 
 function list_() {
-  var sh = sheet_();
-  var values = sh.getDataRange().getDisplayValues();
-  var L = layout_(values);
-  var rows = [], book = '', grade = '', cls = '';
-  for (var r = L.firstDataRow; r < values.length; r++) {
-    var row = values[r];
-    cls = clsAt_(L, row, cls);
-    if (L.iGrade >= 0 && String(row[L.iGrade]).trim()) grade = String(row[L.iGrade]).trim();
-    if (L.iBook >= 0 && String(row[L.iBook]).trim()) book = String(row[L.iBook]).trim();
-    var name = String(row[L.iName] || '').trim();
-    if (!name) continue;
+  var sh = sheet_(), T = table_(sh), L = T.L;
+  var col = function (x, i) { return i >= 0 ? String(x.v[i] || '').trim() : ''; };
+  var rows = T.rows.map(function (x) {
     var cells = {};
-    L.units.forEach(function (u) { cells[u.label] = String(row[u.col] || '').trim(); });
-    rows.push({ r: r + 1, grade: grade, cls: cls, book: book, name: name, note: L.iNote >= 0 ? String(row[L.iNote] || '').trim() : '', cells: cells });
-  }
+    L.units.forEach(function (u) { cells[u.label] = col(x, u.col); });
+    return { r: x.r, grade: x.grade, cls: x.cls, book: x.book, name: x.name, note: col(x, L.iNote), cells: cells };
+  });
   return { ok: true, version: VERSION, sheet: sh.getName(), hasCls: L.iCls >= 0, units: L.units.map(function (u) { return u.label; }), rows: rows };
 }
 
